@@ -26,19 +26,22 @@ jobs:
       - name: Install PlatformIO Core
         run: pip install --upgrade platformio
 
+      # Copy each env's images straight after its build: building the next env
+      # can leave the previous env's .pio/build folder gone.
       - name: Build Picco (dual-OTA layout)
-        run: pio run -e picco
-
-      - name: Build Picco (BOOX recovery layout)
-        run: pio run -e picco-recovery
-
-      - name: Collect images
         run: |
+          pio run -e picco
           mkdir -p out
           cp .pio/build/picco/firmware.bin out/picco.bin
           cp .pio/build/picco/firmware.factory.bin out/picco-merged.bin
+
+      - name: Build Picco (BOOX recovery layout)
+        run: |
+          pio run -e picco-recovery
           cp .pio/build/picco-recovery/firmware.bin out/picco-recovery.bin
-          test -s out/picco.bin && test -s out/picco-merged.bin && test -s out/picco-recovery.bin
+
+      - name: Check images
+        run: test -s out/picco.bin && test -s out/picco-merged.bin && test -s out/picco-recovery.bin
 
       - uses: actions/upload-artifact@v4
         with:

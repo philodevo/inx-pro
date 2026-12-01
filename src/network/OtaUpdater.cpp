@@ -23,7 +23,9 @@
 #include "esp_wifi.h"
 
 namespace {
-constexpr char latestReleaseUrl[] = "https://api.github.com/repos/obijuankenobiii/inx-pro/releases/latest";
+// This fork's own releases, so the device only ever offers firmware built from it.
+// GitHub's /releases/latest skips pre-releases and drafts.
+constexpr char latestReleaseUrl[] = "https://api.github.com/repos/philodevo/inx-pro/releases/latest";
 
 constexpr size_t kMaxReleaseJsonBytes = 12288;
 

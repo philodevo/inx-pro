@@ -60,6 +60,17 @@ jobs:
           test -s "${GITHUB_WORKSPACE}/.pio/build/picco/firmware.bin"
           cp "${GITHUB_WORKSPACE}/.pio/build/picco/firmware.bin" "${GITHUB_WORKSPACE}/release/picco.bin"
 
+      - name: Build Picco recovery layout
+        run: |
+          # BOOX Tiles partition layout (app at 0xE0000). picco-recovery.bin is
+          # the app-only image for the BOOX Tiles "OTA update" page; the merged
+          # image starts at 0x0 for full-flash uploaders.
+          pio run -e picco-recovery
+          test -s "${GITHUB_WORKSPACE}/.pio/build/picco-recovery/firmware.bin"
+          test -s "${GITHUB_WORKSPACE}/.pio/build/picco-recovery/firmware.factory.bin"
+          cp "${GITHUB_WORKSPACE}/.pio/build/picco-recovery/firmware.bin" "${GITHUB_WORKSPACE}/release/picco-recovery.bin"
+          cp "${GITHUB_WORKSPACE}/.pio/build/picco-recovery/firmware.factory.bin" "${GITHUB_WORKSPACE}/release/picco-recovery-merged.bin"
+
       - name: Build T5 S3
         run: |
           pio run -e t5s3
@@ -73,6 +84,8 @@ jobs:
           test -s "${GITHUB_WORKSPACE}/release/x4pro.bin"
           test -s "${GITHUB_WORKSPACE}/release/murphy_m4.bin"
           test -s "${GITHUB_WORKSPACE}/release/picco.bin"
+          test -s "${GITHUB_WORKSPACE}/release/picco-recovery.bin"
+          test -s "${GITHUB_WORKSPACE}/release/picco-recovery-merged.bin"
           test -s "${GITHUB_WORKSPACE}/release/t5s3.bin"
 
       - name: Upload build artifacts
@@ -85,6 +98,8 @@ jobs:
             release/x4pro.bin
             release/murphy_m4.bin
             release/picco.bin
+            release/picco-recovery.bin
+            release/picco-recovery-merged.bin
             release/t5s3.bin
 
       - name: Create GitHub release
@@ -98,4 +113,6 @@ jobs:
             release/x4pro.bin
             release/murphy_m4.bin
             release/picco.bin
+            release/picco-recovery.bin
+            release/picco-recovery-merged.bin
             release/t5s3.bin

@@ -18,6 +18,7 @@
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_https_ota.h"
+#include "system/ForkVersion.h"
 #include "esp_ota_ops.h"
 #include "esp_task_wdt.h"
 #include "esp_wifi.h"
@@ -298,25 +299,25 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdateWorker() {
   return OK;
 }
 
-/** Check whether the latest known release version is newer than the running firmware. */
+/**
+ * Check whether the latest known release version is newer than the running firmware.
+ * Compares up to four dot-separated numbers (major.minor.patch.build); a missing
+ * part counts as 0, so a plain upstream "1.3.5" still outranks fork "1.3.4.9".
+ */
 bool OtaUpdater::isUpdateNewer() const {
-  if (!updateAvailable || latestVersion.empty() || latestVersion == INX_VERSION) {
+  if (!updateAvailable || latestVersion.empty() || latestVersion == INX_FULL_VERSION) {
     return false;
   }
 
-  int currentMajor, currentMinor, currentPatch;
-  int latestMajor, latestMinor, latestPatch;
+  int latest[4] = {0, 0, 0, 0};
+  int current[4] = {0, 0, 0, 0};
+  sscanf(latestVersion.c_str(), "%d.%d.%d.%d", &latest[0], &latest[1], &latest[2], &latest[3]);
+  sscanf(INX_FULL_VERSION, "%d.%d.%d.%d", &current[0], &current[1], &current[2], &current[3]);
 
-  const auto currentVersion = INX_VERSION;
-
-  sscanf(latestVersion.c_str(), "%d.%d.%d", &latestMajor, &latestMinor, &latestPatch);
-  sscanf(currentVersion, "%d.%d.%d", &currentMajor, &currentMinor, &currentPatch);
-
-  if (latestMajor != currentMajor) return latestMajor > currentMajor;
-
-  if (latestMinor != currentMinor) return latestMinor > currentMinor;
-
-  return latestPatch > currentPatch;
+  for (int i = 0; i < 4; ++i) {
+    if (latest[i] != current[i]) return latest[i] > current[i];
+  }
+  return false;
 }
 
 /** Return the version string of the latest release found. */

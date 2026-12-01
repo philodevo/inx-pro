@@ -1,0 +1,128 @@
+name: Sync & Release
+# Keeps this fork's main merged with upstream and publishes a Picco release
+# whenever main has changed since the last one.
+#
+# Releases are tagged <upstream version>.<build>, e.g. 1.3.4.2: the build number
+# is passed to the firmware as INX_FORK_BUILD (see src/system/ForkVersion.h), so
+# platformio.ini never differs from upstream's. The on-device updater reads this
+# repository's latest release and installs picco.bin.
+#
+# Tags and pushes made here with GITHUB_TOKEN do not trigger other workflows, so
+# upstream's tag-driven release.yml stays idle. Don't push version tags by hand;
+# use "Run workflow" on this workflow instead.
+on:
+  schedule:
+    - cron: '17 4 * * *'  # daily, 04:17 UTC
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Release even if nothing changed since the last release'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-release
+  cancel-in-progress: false
+
+jobs:
+  sync-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Merge upstream main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/obijuankenobiii/inx-pro.git
+          git fetch --no-tags upstream main
+          before=$(git rev-parse HEAD)
+          if ! git merge --no-edit upstream/main; then
+            git merge --abort
+            echo "::error::Upstream changes conflict with this fork's changes. Merge obijuankenobiii/inx-pro main into main by hand, push, and this workflow releases it."
+            exit 1
+          fi
+          if [ "$(git rev-parse HEAD)" != "$before" ]; then
+            git submodule update --init --recursive
+            if ! git push origin HEAD:main; then
+              echo "::error::Could not push the merge. If upstream changed files under .github/workflows, GitHub does not let this token push them: use 'Sync fork' on GitHub once, then this workflow continues."
+              exit 1
+            fi
+          fi
+
+      - name: Decide release
+        id: ver
+        run: |
+          base=$(sed -n 's/^version *= *//p' platformio.ini | head -1 | tr -d '[:space:]')
+          head=$(git rev-parse HEAD)
+          last=$(git tag --list '[0-9]*.[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)
+          if [ -n "$last" ] && [ "$(git rev-parse "$last^{commit}")" = "$head" ] && [ "${{ inputs.force }}" != "true" ]; then
+            echo "Nothing new since $last; no release."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          n=$(git tag --list "$base.*" | awk -F. -v b="$base." 'index($0, b) == 1 && NF == 4 && $4 ~ /^[0-9]+$/ {print $4}' | sort -n | tail -1)
+          n=$(( ${n:-0} + 1 ))
+          echo "Releasing $base.$n at $head"
+          {
+            echo "release=true"
+            echo "build=$n"
+            echo "tag=$base.$n"
+            echo "sha=$head"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v5
+        if: steps.ver.outputs.release == 'true'
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.platformio/.cache
+          key: ${{ runner.os }}-pio-picco
+
+      - uses: actions/setup-python@v6
+        if: steps.ver.outputs.release == 'true'
+        with:
+          python-version: '3.14'
+
+      - name: Install PlatformIO Core
+        if: steps.ver.outputs.release == 'true'
+        run: pip install --upgrade platformio
+
+      # Copy each env's images straight after its build: building the next env
+      # can leave the previous env's .pio/build folder gone.
+      - name: Build Picco images
+        if: steps.ver.outputs.release == 'true'
+        env:
+          PLATFORMIO_BUILD_FLAGS: -DINX_FORK_BUILD=${{ steps.ver.outputs.build }}
+        run: |
+          mkdir -p out
+          pio run -e picco
+          cp .pio/build/picco/firmware.bin out/picco.bin
+          cp .pio/build/picco/firmware.factory.bin out/picco-merged.bin
+          pio run -e picco-recovery
+          cp .pio/build/picco-recovery/firmware.bin out/picco-recovery.bin
+          test -s out/picco.bin && test -s out/picco-merged.bin && test -s out/picco-recovery.bin
+
+      - name: Publish release
+        if: steps.ver.outputs.release == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          target_commitish: ${{ steps.ver.outputs.sha }}
+          name: Inx ${{ steps.ver.outputs.tag }}
+          generate_release_notes: true
+          prerelease: false
+          make_latest: 'true'
+          files: |
+            out/picco.bin
+            out/picco-merged.bin
+            out/picco-recovery.bin

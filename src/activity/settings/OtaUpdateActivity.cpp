@@ -5,6 +5,7 @@
 
 #include "OtaUpdateActivity.h"
 #include "SettingsListLayout.h"
+#include "system/ForkVersion.h"
 #include "system/UiLayout.h"
 
 #include <GfxRenderer.h>
@@ -383,7 +384,7 @@ void OtaUpdateActivity::render() {
   } else if (state == WAITING_CONFIRMATION) {
     const std::string sizeLine =
         updater.getOtaSize() > 0 ? formatBytes(updater.getOtaSize()) : std::string("Firmware package");
-    drawUpdateListRow(renderer, pageWidth, bodyTop, "CURRENT VERSION", INX_VERSION, false);
+    drawUpdateListRow(renderer, pageWidth, bodyTop, "CURRENT VERSION", INX_FULL_VERSION, false);
     drawUpdateListRow(renderer, pageWidth, bodyTop + kFirmwareItemHeight, "AVAILABLE UPDATE",
                       updater.getLatestVersion().c_str(), true);
     drawUpdateListRow(renderer, pageWidth, bodyTop + kFirmwareItemHeight * 2, "PACKAGE", sizeLine.c_str(), false,

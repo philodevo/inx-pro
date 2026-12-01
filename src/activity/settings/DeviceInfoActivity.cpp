@@ -18,6 +18,7 @@
 
 #include "activity/page/SubPage.h"
 #include "system/Fonts.h"
+#include "system/ForkVersion.h"
 #include "system/MappedInputManager.h"
 
 namespace {
@@ -66,7 +67,7 @@ const char* displayControllerName(const BoardConfig::DisplayController controlle
 
 void DeviceInfoActivity::buildRows() {
   rows.clear();
-  rows.push_back({"FIRMWARE", INX_VERSION});
+  rows.push_back({"FIRMWARE", INX_FULL_VERSION});
   rows.push_back({"BOARD", BoardConfig::ACTIVE.name});
 
   char displayLine[64];

@@ -124,6 +124,9 @@ std::vector<SettingInfo> buildSystemSettings() {
   settings.push_back(SettingInfo::Enum("Flick sensitivity", &SystemSetting::shakePageTurnSensitivity,
                                        {"Low", "Normal", "High"}, GroupType::BUTTONS));
 #endif
+  // Swaps which side/rocker button turns back and which turns forward in every reader
+  // and in library paging; menu navigation keeps up = up.
+  settings.push_back(SettingInfo::Toggle("Reverse page buttons", &SystemSetting::sideButtonLayout, GroupType::BUTTONS));
   settings.push_back(SettingInfo::Enum("Power Button", &SystemSetting::shortPwrBtn,
                                        {"Sleep", "Refresh"},
                                        {SystemSetting::SHORT_PWRBTN::SLEEP,

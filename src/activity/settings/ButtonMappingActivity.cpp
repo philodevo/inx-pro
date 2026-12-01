@@ -36,11 +36,16 @@ const char* nextButtonLabel() { return usesVerticalSideButtons() ? "Down" : "Rig
 const char* buttonLabel(const int row) {
   static const char* const kLabels[] = {previousButtonLabel(), "", nextButtonLabel(), "", "Power"};
   if (row < 0 || row >= 5) return "";
-  if (row == 1) return usesVerticalSideButtons() ? "Up (Long)" : "Left (Long)";
-  if (row == 3) return usesVerticalSideButtons() ? "Down (Long)" : "Right (Long)";
-  if (row == 0) return usesVerticalSideButtons() ? "Up (Short)" : "Left (Short)";
-  if (row == 2) return usesVerticalSideButtons() ? "Down (Short)" : "Right (Short)";
-  return kLabels[row];
+  if (row == 4) return kLabels[row];
+  // Rows 0-1 configure the previous-side slot and rows 2-3 the next-side slot. With
+  // "Reverse page buttons" on, the physical button behind each slot swaps, so label it.
+  static const char* const kNames[2][2][2] = {
+      {{"Left (Short)", "Left (Long)"}, {"Right (Short)", "Right (Long)"}},
+      {{"Up (Short)", "Up (Long)"}, {"Down (Short)", "Down (Long)"}},
+  };
+  const bool reversed = SETTINGS.sideButtonLayout == SystemSetting::NEXT_PREV;
+  const int physical = (row >= 2 ? 1 : 0) ^ (reversed ? 1 : 0);
+  return kNames[usesVerticalSideButtons() ? 1 : 0][physical][row % 2];
 }
 
 bool isSupportedReaderAction(const int action) {

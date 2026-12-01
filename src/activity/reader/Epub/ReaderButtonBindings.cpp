@@ -132,12 +132,17 @@ bool ReaderButtonBindings::handleInput(EpubActivity& act) {
     }
   }
 
-  if (handleButton(act, MappedInputManager::Button::Up, upState_, READER_SETTINGS.btnLeftAction,
-                   READER_SETTINGS.btnLeftLongAction)) {
+  // "Reverse page buttons" (sideButtonLayout) swaps which physical button runs the
+  // previous-side and next-side actions, matching the other readers' PageBack/PageForward.
+  const bool reversed = SETTINGS.sideButtonLayout == SystemSetting::NEXT_PREV;
+  const uint8_t upShort = reversed ? READER_SETTINGS.btnRightAction : READER_SETTINGS.btnLeftAction;
+  const uint8_t upLong = reversed ? READER_SETTINGS.btnRightLongAction : READER_SETTINGS.btnLeftLongAction;
+  const uint8_t downShort = reversed ? READER_SETTINGS.btnLeftAction : READER_SETTINGS.btnRightAction;
+  const uint8_t downLong = reversed ? READER_SETTINGS.btnLeftLongAction : READER_SETTINGS.btnRightLongAction;
+  if (handleButton(act, MappedInputManager::Button::Up, upState_, upShort, upLong)) {
     return true;
   }
-  if (handleButton(act, MappedInputManager::Button::Down, downState_, READER_SETTINGS.btnRightAction,
-                   READER_SETTINGS.btnRightLongAction)) {
+  if (handleButton(act, MappedInputManager::Button::Down, downState_, downShort, downLong)) {
     return true;
   }
   return false;

@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <EInkDisplay.h>
 
+#include <atomic>
+
 #include "PiccoSsd2677Driver.h"
 #include "PiccoSsd2677WindowedGray.h"
 
@@ -53,6 +55,20 @@ class PiccoDisplay final {
   EInkDisplay display;
   freeink::PiccoSsd2677Driver copiedDriver;
   PiccoSsd2677WindowedGray windowedGray;
+
+  /**
+   * Handshake between panel operations, which may run on an activity's own render
+   * task, and serviceIdle()'s power-off on the main loop. Without it the main loop
+   * could power the panel off in the middle of another task's refresh, and that frame
+   * never showed (seen on the OTA "No update available" screen). An operation counts
+   * itself in panelOps_ and waits out a power-off already under way; serviceIdle()
+   * raises poweringOff_ and backs off while any operation is counted. Nothing ever
+   * blocks the main loop, and a render task deleted mid-refresh only leaves the panel
+   * powered (panelOps_ stays raised), never a hang.
+   */
+  friend class PanelOp;
+  mutable std::atomic<int> panelOps_{0};
+  std::atomic<bool> poweringOff_{false};
 
   mutable bool writeBufferDirty_ = false;
   unsigned long lastDisplayMs_ = 0;

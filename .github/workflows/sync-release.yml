@@ -3,9 +3,12 @@ name: Sync & Release
 # whenever main has changed since the last one.
 #
 # Releases are tagged <upstream version>.<build>, e.g. 1.3.4.2: the build number
-# is passed to the firmware as INX_FORK_BUILD (see src/system/ForkVersion.h), so
-# platformio.ini never differs from upstream's. The on-device updater reads this
+# reaches the firmware through src/system/ForkBuild.generated.h (see ForkVersion.h),
+# so platformio.ini never differs from upstream's. The on-device updater reads this
 # repository's latest release and installs picco.bin.
+#
+# Speed: only the picco env is built, and both the PlatformIO toolchain and the
+# build output are cached between runs, so a release recompiles only what changed.
 #
 # Tags and pushes made here with GITHUB_TOKEN do not trigger other workflows, so
 # upstream's tag-driven release.yml stays idle. Don't push version tags by hand;
@@ -80,13 +83,29 @@ jobs:
             echo "sha=$head"
           } >> "$GITHUB_OUTPUT"
 
-      - uses: actions/cache@v5
+      # Whole toolchain (platform, framework, compiler, Python env), keyed on the
+      # project config so a platform bump starts fresh.
+      - name: Cache PlatformIO toolchain
         if: steps.ver.outputs.release == 'true'
+        uses: actions/cache@v5
         with:
           path: |
             ~/.cache/pip
-            ~/.platformio/.cache
-          key: ${{ runner.os }}-pio-picco
+            ~/.platformio
+          key: ${{ runner.os }}-pio-toolchain-${{ hashFiles('platformio.ini') }}
+          restore-keys: |
+            ${{ runner.os }}-pio-toolchain-
+
+      # Build output and libraries from the previous release; SCons only rebuilds
+      # what changed. A new key each run so the cache always holds the latest build.
+      - name: Cache build output
+        if: steps.ver.outputs.release == 'true'
+        uses: actions/cache@v5
+        with:
+          path: .pio
+          key: ${{ runner.os }}-pio-build-picco-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-pio-build-picco-
 
       - uses: actions/setup-python@v6
         if: steps.ver.outputs.release == 'true'
@@ -97,20 +116,15 @@ jobs:
         if: steps.ver.outputs.release == 'true'
         run: pip install --upgrade platformio
 
-      # Copy each env's images straight after its build: building the next env
-      # can leave the previous env's .pio/build folder gone.
       - name: Build Picco images
         if: steps.ver.outputs.release == 'true'
-        env:
-          PLATFORMIO_BUILD_FLAGS: -DINX_FORK_BUILD=${{ steps.ver.outputs.build }}
         run: |
-          mkdir -p out
+          echo "#define INX_FORK_BUILD ${{ steps.ver.outputs.build }}" > src/system/ForkBuild.generated.h
           pio run -e picco
+          mkdir -p out
           cp .pio/build/picco/firmware.bin out/picco.bin
           cp .pio/build/picco/firmware.factory.bin out/picco-merged.bin
-          pio run -e picco-recovery
-          cp .pio/build/picco-recovery/firmware.bin out/picco-recovery.bin
-          test -s out/picco.bin && test -s out/picco-merged.bin && test -s out/picco-recovery.bin
+          test -s out/picco.bin && test -s out/picco-merged.bin
 
       - name: Publish release
         if: steps.ver.outputs.release == 'true'
@@ -125,4 +139,3 @@ jobs:
           files: |
             out/picco.bin
             out/picco-merged.bin
-            out/picco-recovery.bin

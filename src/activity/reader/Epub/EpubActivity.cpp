@@ -255,8 +255,11 @@ void EpubActivity::drawLoadingScreen() {
 void EpubActivity::drawPreparingBookScreen() {
   invalidatePreparedPage();
   renderer.clearScreen(0xff);
-  renderer.text.centered(systemFontIdForPointSize(12), renderer.getScreenHeight() / 2,
-                         LanguageManager::translateText("Preparing book..."), true);
+  const int centerX = renderer.getScreenWidth() / 2;
+  const int centerY = renderer.getScreenHeight() / 2;
+  ScreenComponents::drawThreeToneLoadingIndicator(renderer, centerX, centerY - 32);
+  renderer.text.centered(systemFontIdForPointSize(12), centerY, LanguageManager::translateText("Preparing book..."),
+                         true);
   renderer.displayBuffer();
 }
 
@@ -1035,7 +1038,9 @@ void EpubActivity::fastPath() {
   loadProgress();
   const unsigned long progressMs = millis() - progressStart;
   const unsigned long fontStart = millis();
-  FontManager::ensureReaderLayoutFonts(calculateViewport().fontId, renderer);
+  // Font files are required immediately; glyph prewarming can happen after
+  // the first page has already been submitted to the display.
+  FontManager::ensureReaderLayoutFonts(calculateViewport().fontId, renderer, false);
   const unsigned long fontMs = millis() - fontStart;
   int totalSpineItems = epub->getSpineItemsCount();
   if (currentSpineIndex >= totalSpineItems) {
@@ -1100,7 +1105,9 @@ bool EpubActivity::slowPath() {
   }
 
   const unsigned long fontStart = millis();
-  FontManager::ensureReaderLayoutFonts(calculateViewport().fontId, renderer);
+  // Font files are required immediately; glyph prewarming can happen after
+  // the first page has already been submitted to the display.
+  FontManager::ensureReaderLayoutFonts(calculateViewport().fontId, renderer, false);
   const unsigned long fontMs = millis() - fontStart;
   BOOK_STATE.addOrUpdateBook(epub->getPath(), epub->getTitle(), epub->getAuthor());
 
@@ -1138,6 +1145,8 @@ void EpubActivity::onEnter() {
   readerSuggestionLabel_.clear();
   btnBindings_.reset();
   epub->setupCacheDir();
+  // Load the per-book touch state after the cache directory is initialized.
+  loadReaderTouchSetting();
   if (!readerLayoutMutex_) readerLayoutMutex_ = xSemaphoreCreateMutex();
 
   syncSettingsFromGlobalIfNeeded();
@@ -1929,6 +1938,7 @@ void EpubActivity::onExit() {
 
   if (epub) {
     saveBookStats();
+    saveReaderTouchSetting();
 
     if (section) {
       float spineProgress = static_cast<float>(section->currentPage) / static_cast<float>(section->pageCount);
@@ -2403,7 +2413,7 @@ uint32_t EpubActivity::preparedPageRenderSignature() {
   hash = addPreparedPageSignature(hash, static_cast<uint32_t>(bookSettings.darkMode));
   hash = addPreparedPageSignature(hash, static_cast<uint32_t>(READER_SETTINGS.readerImageGrayscale));
   hash = addPreparedPageSignature(hash, static_cast<uint32_t>(READER_SETTINGS.textAntiAliasing));
-  hash = addPreparedPageSignature(hash, static_cast<uint32_t>(READER_SETTINGS.getRefreshFrequency()));
+  hash = addPreparedPageSignature(hash, static_cast<uint32_t>(refreshFrequencyPages()));
   return hash;
 }
 
@@ -2501,7 +2511,7 @@ bool EpubActivity::composePreparedForwardPage() {
   const bool hasImages = pageHasImages;
   const bool hasLargeImage =
       hasImages && pageImageFootprintAtLeastHalfScreen(*page, renderer, info.totalMarginLeft, info.totalMarginTop);
-  const int refreshFrequency = READER_SETTINGS.getRefreshFrequency();
+  const int refreshFrequency = refreshFrequencyPages();
   const bool smartImageRefreshEnabled =
       READER_SETTINGS.readerImageGrayscale == SystemSetting::READER_IMAGE_HIGH && !isBookmarking && !annUi_.isActive();
   const bool smartRefreshAfterQualityImage = lastPageHadHighQualityImage;
@@ -3202,7 +3212,7 @@ void EpubActivity::renderContents(Page* page, const int orientedMarginTop,
   if (!page) return;
   TextTranslationGuard bookTextGuard(renderer.text, false);
   const int fontId = bookSettings.getReaderFontId();
-  FontManager::ensureReaderLayoutFonts(fontId, renderer);
+  FontManager::ensureReaderLayoutFonts(fontId, renderer, false);
   const int headerFontId = FontManager::getNextFont(fontId);
   const bool pageHasImages = page->hasImages();
 
@@ -3482,6 +3492,10 @@ void EpubActivity::renderContents(Page* page, const int orientedMarginTop,
       renderer.displayBuffer(HalDisplay::FAST_REFRESH);
     }
   }
+
+  // Do this after the first display submission. It keeps the initial page
+  // responsive while preserving the warm glyph cache for later page turns.
+  FontManager::prewarmReaderGlyphs(fontId, renderer);
 }
 
 /**
@@ -3507,14 +3521,16 @@ void EpubActivity::displayBookTitle() {
 
   int maxWidth = renderer.getScreenWidth() * 0.6;
 
-  int titleWidth = renderer.text.getWidth(systemFontIdForPointSize(12), bookTitle.c_str());
+  const int titleFont = systemFontIdForPointSize(12);
+  int titleWidth = renderer.text.getUntranslatedWidth(titleFont, bookTitle.c_str());
 
   if (titleWidth > maxWidth) {
-    bookTitle = renderer.text.truncate(systemFontIdForPointSize(12), bookTitle.c_str(), maxWidth);
+    bookTitle = renderer.text.truncateUntranslated(titleFont, bookTitle.c_str(), maxWidth);
+    titleWidth = renderer.text.getUntranslatedWidth(titleFont, bookTitle.c_str());
   }
 
-  renderer.text.centered(systemFontIdForPointSize(12), renderer.getScreenHeight() / 2, bookTitle.c_str(), true,
-                         EpdFontFamily::BOLD);
+  renderer.text.renderUntranslated(titleFont, (renderer.getScreenWidth() - titleWidth) / 2,
+                                   renderer.getScreenHeight() / 2, bookTitle.c_str(), true, EpdFontFamily::BOLD);
   renderer.displayBuffer();
 }
 
@@ -3618,7 +3634,6 @@ void EpubActivity::loadBookSettings() {
   if (epub) {
     FontManager::scanSDFonts("/fonts");
     bool loaded = bookSettings.loadFromFile(epub->getCachePath());
-    loadReaderTouchSetting();
     if (!loaded) {
       READER_PRESETS.applyToBook(READER_PRESETS.defaultPresetIndex(), bookSettings);
 
@@ -3634,8 +3649,14 @@ void EpubActivity::loadBookSettings() {
 
     LanguageManager::setBookLanguage("");
     renderer.setDarkMode(bookSettings.darkMode != 0);
-    pagesUntilFullRefresh = READER_SETTINGS.getRefreshFrequency();
+    pagesUntilFullRefresh = refreshFrequencyPages();
   }
+}
+
+int EpubActivity::refreshFrequencyPages() const {
+  // Refresh Frequency is a reader-wide setting. Do not let a custom book
+  // profile's default Off value suppress the selected global cadence.
+  return READER_SETTINGS.getRefreshFrequency();
 }
 
 /**
@@ -3728,6 +3749,7 @@ void EpubActivity::applyBookSettings() {
   setupOrientation();
 
   bookSettings.normalize();
+  pagesUntilFullRefresh = refreshFrequencyPages();
 
   LanguageManager::setBookLanguage("");
   const int targetFontId = bookSettings.getReaderFontId();
@@ -3752,7 +3774,7 @@ void EpubActivity::applyBookSettings() {
   }
 
   bool layoutBuildOk = true;
-  auto layout = loadingProgressShow("Updating layout", 20);
+  auto layout = loadingProgressShow(LanguageManager::translateText("Updating layout"), 20);
   vTaskDelay(pdMS_TO_TICKS(50));
   if (!buildSection(currentSpine, info, false, true)) {
     layoutBuildOk = false;
@@ -3780,7 +3802,7 @@ void EpubActivity::applyBookSettings() {
     suppressNextSectionLoadProgress_ = true;
     hasSettingsDrawerSnapshot_ = false;
     saveBookSettings();
-    readerPopup("Error updating layout");
+    readerPopup(LanguageManager::translateText("Error updating layout"));
     updateRequired = true;
     return;
   }

@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "activity/ActivityWithSubactivity.h"
+#include "Epub/PsramAllocator.h"
 
 /**
  * @struct WifiNetworkInfo
@@ -109,14 +110,16 @@ class WifiSelectionActivity final : public ActivityWithSubactivity {
   int selectedNetworkIndex = 0;
   bool selectedNetworkVisible = false;
   int networkPage = 0;
-  std::vector<WifiNetworkInfo> networks;
+  std::vector<WifiNetworkInfo, EpubPsramAllocator<WifiNetworkInfo>> networks;
   const std::function<void(bool connected)> onComplete;
   const std::string headerTitle;
   const std::string headerMode;
   const bool autoConnectDefault;
 
   /** @brief Returns whether this caller should use the file-transfer landing UI. */
-  bool usesFileTransferLayout() const { return headerTitle == "File Transfer" || headerTitle == "Download"; }
+  bool usesLandingLayout() const {
+    return headerTitle == "File Transfer" || headerTitle == "Download" || headerTitle == "KOReader Sync";
+  }
 
   std::string selectedSSID;
   bool selectedRequiresPassword = false;

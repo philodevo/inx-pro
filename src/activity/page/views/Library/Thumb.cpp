@@ -41,6 +41,12 @@ int contentBottomInset(const ThumbLayout& layout) {
   return SETTINGS.hiddenMenu != 0 ? UiLayout::LIBRARY_BOTTOM_BAR_HEIGHT : navigation::Menu::bottomInset();
 }
 
+BitmapRender::RoundedOutside thumbnailRoundedOutside() {
+  if (SETTINGS.bitmapRoundedCorners == 2) return BitmapRender::RoundedOutside::SubtlePaperOutside;
+  if (SETTINGS.bitmapRoundedCorners != 0) return BitmapRender::RoundedOutside::PaperOutside;
+  return BitmapRender::RoundedOutside::None;
+}
+
 std::string bookTitle(const LibraryIndex::Book& book) {
   std::string title = book.title;
   if (title.empty()) {
@@ -81,8 +87,11 @@ void drawFavoriteBadge(const GfxRenderer& renderer, const int x, const int y, co
   constexpr int badgeSize = iconSize + badgePadding * 2;
   const int badgeX = topRight ? x + std::max(0, width - badgeSize - badgeMargin) : x + badgeMargin;
   const int badgeY = bottomRight ? y + std::max(0, height - badgeSize - badgeMargin) : y + badgeMargin;
-  renderer.rectangle.fill(badgeX, badgeY, badgeSize, badgeSize, static_cast<int>(GfxRenderer::FillTone::Ink), true);
-  renderer.rectangle.render(badgeX, badgeY, badgeSize, badgeSize, false, true);
+  const bool rounded = SETTINGS.bitmapRoundedCorners != 0;
+  const bool subtleRounded = SETTINGS.bitmapRoundedCorners == 2;
+  renderer.rectangle.fill(badgeX, badgeY, badgeSize, badgeSize, static_cast<int>(GfxRenderer::FillTone::Ink), rounded,
+                          subtleRounded);
+  renderer.rectangle.render(badgeX, badgeY, badgeSize, badgeSize, false, rounded, subtleRounded);
   renderer.bitmap.icon(Star, badgeX + badgePadding, badgeY + badgePadding, iconSize, iconSize,
                        BitmapRender::Orientation::None, true);
 }
@@ -91,8 +100,11 @@ void drawFavoriteBadgeAt(const GfxRenderer& renderer, const int x, const int y) 
   constexpr int iconSize = 24;
   constexpr int badgePadding = 5;
   constexpr int badgeSize = iconSize + badgePadding * 2;
-  renderer.rectangle.fill(x, y, badgeSize, badgeSize, static_cast<int>(GfxRenderer::FillTone::Ink), true);
-  renderer.rectangle.render(x, y, badgeSize, badgeSize, false, true);
+  const bool rounded = SETTINGS.bitmapRoundedCorners != 0;
+  const bool subtleRounded = SETTINGS.bitmapRoundedCorners == 2;
+  renderer.rectangle.fill(x, y, badgeSize, badgeSize, static_cast<int>(GfxRenderer::FillTone::Ink), rounded,
+                          subtleRounded);
+  renderer.rectangle.render(x, y, badgeSize, badgeSize, false, rounded, subtleRounded);
   renderer.bitmap.icon(Star, x + badgePadding, y + badgePadding, iconSize, iconSize,
                        BitmapRender::Orientation::None, true);
 }
@@ -244,9 +256,11 @@ void drawItemBadge(const GfxRenderer& renderer, const int x, const int y, const 
   const int badgeHeight = std::min(height, renderer.text.getLineHeight(font) + paddingY * 2);
   const int badgeX = x + std::max(0, width - badgeWidth - std::min(margin, width - badgeWidth));
   const int badgeY = y + std::min(margin, height - badgeHeight);
+  const bool rounded = SETTINGS.bitmapRoundedCorners != 0;
+  const bool subtleRounded = SETTINGS.bitmapRoundedCorners == 2;
   renderer.rectangle.fill(badgeX, badgeY, badgeWidth, badgeHeight,
-                          static_cast<int>(GfxRenderer::FillTone::Ink), true);
-  renderer.rectangle.render(badgeX, badgeY, badgeWidth, badgeHeight, false, true);
+                          static_cast<int>(GfxRenderer::FillTone::Ink), rounded, subtleRounded);
+  renderer.rectangle.render(badgeX, badgeY, badgeWidth, badgeHeight, false, rounded, subtleRounded);
   renderer.text.render(font, badgeX + std::min(paddingX, badgeWidth / 2),
                        badgeY + std::max(0, (badgeHeight - renderer.text.getLineHeight(font)) / 2), shown.c_str(), false);
 }
@@ -264,13 +278,15 @@ void drawProgressAndFavoriteBadges(const GfxRenderer& renderer, const int x, con
   const int badgeWidth = std::max(badgeSize, renderer.text.getWidth(font, shown.c_str()) + paddingX * 2);
   const int progressX = x + std::max(0, width - badgeWidth - margin);
   const int badgeY = y + margin;
+  const bool rounded = SETTINGS.bitmapRoundedCorners != 0;
+  const bool subtleRounded = SETTINGS.bitmapRoundedCorners == 2;
   if (favorite) {
     const int favoriteX = progressX - gap - favoriteBadgeSize;
     if (favoriteX >= x) drawFavoriteBadgeAt(renderer, favoriteX, badgeY);
   }
   renderer.rectangle.fill(progressX, badgeY, badgeWidth, badgeSize,
-                          static_cast<int>(GfxRenderer::FillTone::Ink), true);
-  renderer.rectangle.render(progressX, badgeY, badgeWidth, badgeSize, false, true);
+                          static_cast<int>(GfxRenderer::FillTone::Ink), rounded, subtleRounded);
+  renderer.rectangle.render(progressX, badgeY, badgeWidth, badgeSize, false, rounded, subtleRounded);
   renderer.text.render(font, progressX + paddingX,
                        badgeY + std::max(0, (badgeSize - renderer.text.getLineHeight(font)) / 2), shown.c_str(), false);
 }
@@ -355,15 +371,18 @@ std::string folderImagePath(const std::string& folder) {
 }
 
 void drawContrastFrame(GfxRenderer& renderer, const int x, const int y, const int width, const int height,
-                       const bool rounded) {
+                       const BitmapRender::RoundedOutside roundedOutside) {
   if (width < 1 || height < 1) return;
-  renderer.rectangle.render(x, y, width, height, true, rounded);
+  const bool rounded = roundedOutside != BitmapRender::RoundedOutside::None;
+  const bool subtle = roundedOutside == BitmapRender::RoundedOutside::SubtlePaperOutside ||
+                      roundedOutside == BitmapRender::RoundedOutside::SubtleSparseInkAlignedOutside;
+  renderer.rectangle.render(x, y, width, height, true, rounded, subtle);
 
 
 
 
   if (!rounded && width > 3 && height > 3) {
-    renderer.rectangle.render(x + 1, y + 1, width - 2, height - 2, false, rounded);
+    renderer.rectangle.render(x + 1, y + 1, width - 2, height - 2, false, rounded, subtle);
   }
 }
 
@@ -397,7 +416,8 @@ int folderChildCount(const std::string& folder, const LibraryIndex::BookVector& 
 }
 
 bool cover(GfxRenderer& renderer, const std::string& path, const int x, const int y, const int width,
-           const int height, const bool rounded, const bool frame = true, const bool cropToFill = false,
+           const int height, const BitmapRender::RoundedOutside roundedOutside,
+           const bool frame = true, const bool cropToFill = false,
            const uint8_t cacheVariant = 0, const bool persistTargetCache = false) {
   if (path.empty() || width < 8 || height < 8) return false;
   const unsigned long renderStartedAt = micros();
@@ -416,8 +436,7 @@ bool cover(GfxRenderer& renderer, const std::string& path, const int x, const in
   options.asyncDisplayCache = true;
   options.cacheNamespace = ImageDisplayCacheNamespace::Library;
   options.cacheVariant = cacheVariant;
-  options.roundedOutside = rounded ? BitmapRender::RoundedOutside::PaperOutside
-                                   : BitmapRender::RoundedOutside::None;
+  options.roundedOutside = roundedOutside;
   const ImageRender image = ImageRender::create(renderer, path);
   const bool generatedThumbnail = isGeneratedThumbnailPath(path);
   unsigned long stageStartedAt = micros();
@@ -497,18 +516,18 @@ bool cover(GfxRenderer& renderer, const std::string& path, const int x, const in
     INX_SERIAL.printf("[%lu] [LIBRARY][THUMB] resized-cache placeholder path=%s rect=%d,%d %dx%d\n", millis(),
                       path.c_str(), x, y, width, height);
   }
-  if (frame) drawContrastFrame(renderer, x, y, width, height, rounded);
+  if (frame) drawContrastFrame(renderer, x, y, width, height, roundedOutside);
   return true;
 }
 
 bool coverWithFallback(GfxRenderer& renderer, const std::string& path, const int x, const int y, const int width,
-                       const int height, const bool rounded, const bool frame = true,
+                       const int height, const BitmapRender::RoundedOutside roundedOutside, const bool frame = true,
                        const bool cropToFill = false, const uint8_t cacheVariant = 0,
                        const bool persistTargetCache = false) {
-  if (cover(renderer, path, x, y, width, height, rounded, frame, cropToFill, cacheVariant,
+  if (cover(renderer, path, x, y, width, height, roundedOutside, frame, cropToFill, cacheVariant,
             persistTargetCache)) return true;
   for (const std::string& candidate : siblingImagePaths(path)) {
-    if (cover(renderer, candidate, x, y, width, height, rounded, frame, cropToFill, cacheVariant,
+    if (cover(renderer, candidate, x, y, width, height, roundedOutside, frame, cropToFill, cacheVariant,
               persistTargetCache)) return true;
   }
   return false;
@@ -1018,9 +1037,7 @@ void Thumb::preloadImageCache(const std::string& path, const int x, const int y,
   options.cropAnchorX = cropAnchorX;
   options.useDisplayCache = true;
   options.cacheNamespace = ImageDisplayCacheNamespace::Library;
-  options.roundedOutside = SETTINGS.bitmapRoundedCorners != 0
-                               ? BitmapRender::RoundedOutside::PaperOutside
-                               : BitmapRender::RoundedOutside::None;
+  options.roundedOutside = thumbnailRoundedOutside();
   options.cacheVariant = layout.thumbnailTitleOverlay ? 2 : 0;
   ImageRender::create(renderer, path).preloadDisplayCache(x, y, width, height, options);
 }
@@ -1063,7 +1080,7 @@ const Thumb::Thumbnail* Thumb::find(const std::string& item) const {
 
 bool Thumb::drawItem(const LibraryIndex::Book& item, const int x, const int y, const int width,
                      const int height, const bool favorite) const {
-  const bool rounded = SETTINGS.bitmapRoundedCorners != 0;
+  const BitmapRender::RoundedOutside roundedOutside = thumbnailRoundedOutside();
   const Thumbnail* thumbnail = find(item.path);
   if (item.type == LibraryIndex::Book::Type::FOLDER) {
     const bool inlineCount = layout.inlineFolderCount;
@@ -1090,7 +1107,7 @@ bool Thumb::drawItem(const LibraryIndex::Book& item, const int x, const int y, c
       adjustStackedImageGeometry(layout.thumbnailTitleOverlay, imageX);
       const int labelWidth = std::max(12, width - padding * 2);
       if (layout.thumbnailTitleOverlay) drawThumbnailStack(renderer, imageX, imageY, imageWidth, imageHeight);
-      if (coverWithFallback(renderer, thumbnail->first, imageX, imageY, imageWidth, imageHeight, rounded, true,
+      if (coverWithFallback(renderer, thumbnail->first, imageX, imageY, imageWidth, imageHeight, roundedOutside, true,
                             true, layout.thumbnailTitleOverlay ? 2 : 0, true)) {
         if (layout.thumbnailTitleOverlay) {
           drawThumbnailTitleOverlay(renderer, folderTitle(item), imageX, imageY, imageWidth, imageHeight);
@@ -1118,7 +1135,7 @@ bool Thumb::drawItem(const LibraryIndex::Book& item, const int x, const int y, c
       adjustStackedImageGeometry(layout.thumbnailTitleOverlay, imageX);
       const int labelWidth = std::max(12, width - padding * 2);
       if (layout.thumbnailTitleOverlay) drawThumbnailStack(renderer, imageX, imageY, imageWidth, imageHeight);
-      if (coverWithFallback(renderer, liveFolderImage, imageX, imageY, imageWidth, imageHeight, rounded, true,
+      if (coverWithFallback(renderer, liveFolderImage, imageX, imageY, imageWidth, imageHeight, roundedOutside, true,
                             true, layout.thumbnailTitleOverlay ? 2 : 0, true)) {
         const std::string title = folderTitle(item);
         if (layout.thumbnailTitleOverlay) {
@@ -1170,7 +1187,7 @@ bool Thumb::drawItem(const LibraryIndex::Book& item, const int x, const int y, c
     const int imageY = imageAreaY;
     const int imageWidth = imageAreaWidth;
     const int imageHeight = imageAreaHeight;
-    if (coverWithFallback(renderer, liveBookImage, imageX, imageY, imageWidth, imageHeight, rounded, true, true,
+    if (coverWithFallback(renderer, liveBookImage, imageX, imageY, imageWidth, imageHeight, roundedOutside, true, true,
                           layout.thumbnailTitleOverlay ? 2 : 0)) {
       if (!layout.thumbnailTitleOverlay && layout.titleLines > 1) {
         bookLabelWithProgress(renderer, bookTitle(item), x + padding, labelWidth, imageAreaY, imageAreaHeight,

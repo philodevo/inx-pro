@@ -18,7 +18,7 @@
 #include "SDCardManager.h"
 #include "system/Fonts.h"
 
-std::vector<FontManager::SDFontEntry> FontManager::g_sdFonts;
+std::vector<FontManager::SDFontEntry, FontManagerPsramAllocator<FontManager::SDFontEntry>> FontManager::g_sdFonts;
 int FontManager::g_nextSDFontId = FontManager::SD_FONT_START_ID;
 GfxRenderer* FontManager::g_renderer = nullptr;
 std::vector<std::unique_ptr<EpdFontFamily>> FontManager::g_fontFamilyStorage;
@@ -595,7 +595,7 @@ void FontManager::loadFontStyle(void* context, const EpdFontFamily::Style style)
   g_renderer->addStreamingFontStyle(entry->id, style, std::move(stream));
 }
 
-bool FontManager::ensureReaderLayoutFonts(int bodyFontId, GfxRenderer& renderer) {
+bool FontManager::ensureReaderLayoutFonts(const int bodyFontId, GfxRenderer& renderer, const bool prewarm) {
   const int headerFontId = getNextFont(bodyFontId);
 
 
@@ -636,7 +636,7 @@ bool FontManager::ensureReaderLayoutFonts(int bodyFontId, GfxRenderer& renderer)
       return false;
     }
   }
-  prewarmReaderGlyphs(bodyFontId, renderer);
+  if (prewarm) prewarmReaderGlyphs(bodyFontId, renderer);
   return true;
 }
 

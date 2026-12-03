@@ -24,6 +24,7 @@ extern "C" {
 #include "activity/page/components/widget/BaseCarousel.h"
 #include "activity/settings/SettingsListLayout.h"
 #include "activity/util/KeyboardEntryActivity.h"
+#include "Epub/PsramAllocator.h"
 #include "state/NetworkCredential.h"
 #include "state/SystemSetting.h"
 #include "images/WifiLock.h"
@@ -103,6 +104,17 @@ int landingVisibleRows(const int panelHeight) {
   return std::max(1, (panelHeight - LANDING_CARD_PADDING + LANDING_CARD_GAP) /
                           (itemHeight + LANDING_CARD_GAP));
 }
+
+void logWifiHeap(const char* phase) {
+#if FREEINK_DEVICE_PICCO
+  INX_SERIAL.printf("[%lu] [PICCO][WIFI][RAM] phase=%s internal=%u largest=%u psram=%u\n", millis(), phase,
+                    static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+                    static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+                    static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)));
+#else
+  (void)phase;
+#endif
+}
 }
 
 /**
@@ -181,7 +193,7 @@ void WifiSelectionActivity::onEnter() {
   }
 
   if (state != WifiSelectionState::CONNECTING) {
-    if (!usesFileTransferLayout()) {
+    if (!usesLandingLayout()) {
       startWifiScan();
     } else {
       render();
@@ -281,7 +293,10 @@ void WifiSelectionActivity::scanTaskLoop() {
   INX_SERIAL.printf("[%lu] [WIFI] native scan complete result=%d (%s) elapsed=%lums\n", millis(),
                  static_cast<int>(started), esp_err_to_name(started), elapsed);
 
-  std::vector<WifiNetworkInfo> foundNetworks;
+  // Scan records can be large (wifi_ap_record_t contains the full radio
+  // metadata). Keep both the driver-output buffer and the published list in
+  // PSRAM so a later TLS handshake still has internal DRAM available.
+  std::vector<WifiNetworkInfo, EpubPsramAllocator<WifiNetworkInfo>> foundNetworks;
   if (started == ESP_OK && !scanCancelled) {
     uint16_t count = 0;
     const esp_err_t countResult = esp_wifi_scan_get_ap_num(&count);
@@ -289,7 +304,7 @@ void WifiSelectionActivity::scanTaskLoop() {
                    static_cast<unsigned>(count), static_cast<int>(countResult), esp_err_to_name(countResult));
 
     if (countResult == ESP_OK && count > 0) {
-      std::vector<wifi_ap_record_t> records(count);
+      std::vector<wifi_ap_record_t, EpubPsramAllocator<wifi_ap_record_t>> records(count);
       uint16_t recordCapacity = count;
       const esp_err_t recordsResult = esp_wifi_scan_get_ap_records(&recordCapacity, records.data());
       INX_SERIAL.printf("[%lu] [WIFI] native scan records read=%u result=%d (%s)\n", millis(),
@@ -424,22 +439,28 @@ void WifiSelectionActivity::attemptConnection() {
   connectionError.clear();
   updateRequired = true;
 
+  logWifiHeap("before-connect");
   WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
   const bool sleepDisabled = WiFi.setSleep(false);
-  WiFi.disconnect(true, true);
-  delay(100);
+  // Keep the station configuration and driver allocation alive. The previous
+  // disconnect(true, true) erased the AP config and forced a full station
+  // teardown/rebuild, which is particularly fragile on Picco's tight internal
+  // heap and is unnecessary before WiFi.begin().
+  const bool disconnected = WiFi.disconnect(false, false);
+  delay(50);
   WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
   WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
 
-  INX_SERIAL.printf("[%lu] [WIFI][CONNECT] setup sta=1 sleep_off=%d scan=all sort=signal ssid=%s\n", millis(),
-                    sleepDisabled ? 1 : 0, selectedSSID.c_str());
+  INX_SERIAL.printf("[%lu] [WIFI][CONNECT] setup sta=1 sleep_off=%d disconnected=%d scan=all sort=signal ssid=%s\n",
+                    millis(), sleepDisabled ? 1 : 0, disconnected ? 1 : 0, selectedSSID.c_str());
 
   if (selectedRequiresPassword && !enteredPassword.empty()) {
     WiFi.begin(selectedSSID.c_str(), enteredPassword.c_str());
   } else {
     WiFi.begin(selectedSSID.c_str());
   }
+  logWifiHeap("after-begin");
 }
 
 /**
@@ -451,6 +472,16 @@ void WifiSelectionActivity::checkConnectionStatus() {
   }
 
   const wl_status_t status = WiFi.status();
+  static wl_status_t lastLoggedStatus = static_cast<wl_status_t>(-1);
+  static unsigned long lastStatusLogAt = 0;
+  const unsigned long now = millis();
+  if (status != lastLoggedStatus || now - lastStatusLogAt >= 2000) {
+    INX_SERIAL.printf("[%lu] [WIFI][CONNECT] status=%d elapsed=%lums ssid=%s\n", now,
+                      static_cast<int>(status), now - connectionStartTime, selectedSSID.c_str());
+    logWifiHeap("status");
+    lastLoggedStatus = status;
+    lastStatusLogAt = now;
+  }
 
   if (status == WL_CONNECTED) {
     IPAddress ip = WiFi.localIP();
@@ -471,6 +502,7 @@ void WifiSelectionActivity::checkConnectionStatus() {
   }
 
   if (status == WL_CONNECT_FAILED || status == WL_NO_SSID_AVAIL) {
+    logWifiHeap("connect-failed");
     if (defaultConnectionAttempted) {
       defaultConnectionAttempted = false;
       startWifiScan();
@@ -486,6 +518,7 @@ void WifiSelectionActivity::checkConnectionStatus() {
   }
 
   if (millis() - connectionStartTime > 15000) {
+    logWifiHeap("connect-timeout");
     if (defaultConnectionAttempted) {
       defaultConnectionAttempted = false;
       startWifiScan();
@@ -504,7 +537,7 @@ bool WifiSelectionActivity::handleTouchInput() {
     return false;
   }
 
-  if (usesFileTransferLayout() &&
+  if (usesLandingLayout() &&
       (state == WifiSelectionState::SAVED_NETWORKS || state == WifiSelectionState::SCANNING ||
        state == WifiSelectionState::NETWORK_LIST)) {
     const bool swipeUp = mappedInput.wasTouchSwipeUpForRenderer(renderer);
@@ -558,7 +591,7 @@ bool WifiSelectionActivity::handleTouchInput() {
     return true;
   }
 
-  if (!usesFileTransferLayout()) {
+  if (!usesLandingLayout()) {
     if (state == WifiSelectionState::SCANNING) {
       return true;
     }
@@ -584,7 +617,7 @@ bool WifiSelectionActivity::handleTouchInput() {
     }
   }
 
-  if (usesFileTransferLayout() &&
+  if (usesLandingLayout() &&
       (state == WifiSelectionState::SAVED_NETWORKS || state == WifiSelectionState::SCANNING ||
        state == WifiSelectionState::NETWORK_LIST)) {
     const int cardTop = dividerY + LANDING_IMAGE_GAP + LANDING_IMAGE_HEIGHT + INITIAL_PANEL_GAP;
@@ -822,35 +855,35 @@ void WifiSelectionActivity::render() const {
 
   switch (state) {
     case WifiSelectionState::SAVED_NETWORKS:
-      if (usesFileTransferLayout()) {
+      if (usesLandingLayout()) {
         renderSavedNetworks(screenWidth, screenHeight, startY);
       } else {
         renderScanning(screenWidth, screenHeight, startY);
       }
       break;
     case WifiSelectionState::SCANNING:
-      if (usesFileTransferLayout()) {
+      if (usesLandingLayout()) {
         renderSavedNetworks(screenWidth, screenHeight, startY);
       } else {
         renderScanning(screenWidth, screenHeight, startY);
       }
       break;
     case WifiSelectionState::NETWORK_LIST:
-      if (usesFileTransferLayout()) {
+      if (usesLandingLayout()) {
         renderSavedNetworks(screenWidth, screenHeight, startY);
       } else {
         renderNetworkList(screenWidth, screenHeight, startY);
       }
       break;
     case WifiSelectionState::CONNECTING:
-      if (usesFileTransferLayout()) {
+      if (usesLandingLayout()) {
         renderConnectionCard(screenWidth, screenHeight);
       } else {
         renderConnecting(screenWidth, screenHeight, startY);
       }
       break;
     case WifiSelectionState::CONNECTED:
-      if (usesFileTransferLayout()) {
+      if (usesLandingLayout()) {
         renderConnectionCard(screenWidth, screenHeight);
       } else {
         renderNetworkList(screenWidth, screenHeight, startY);
@@ -900,16 +933,20 @@ void WifiSelectionActivity::renderSavedNetworks(const int screenWidth, const int
                                         maxVisibleNetworks);
   const int activePage = std::max(0, std::min(networkPage, pageCount - 1));
   const int pageStart = activePage * maxVisibleNetworks;
-  const bool rounded = SETTINGS.bitmapRoundedCorners != 0;
+  // Wi-Fi transfer cards are utility panels, not thumbnails. Keep every
+  // card state in this flow square, including saved/searching network cards.
+  constexpr bool rounded = false;
   if (state == WifiSelectionState::SCANNING) {
     BaseCarousel::renderShadow(renderer, cardX + 4, listStartY + 4, cardWidth, itemHeight,
                                HomeTheme::CarouselShadowStyle::Gray);
     renderer.rectangle.fill(cardX, listStartY, cardWidth, itemHeight, false, rounded);
     renderer.rectangle.render(cardX, listStartY, cardWidth, itemHeight, true, rounded);
     const int font = systemFontId();
+    const char* searchingText = LanguageManager::translateText("Searching for connections");
     const std::string searching = renderer.text.truncate(
-        font, "Searching for connections...", std::max(1, cardWidth - 2 * LANDING_CARD_PADDING));
-    const int textY = listStartY + (itemHeight - renderer.text.getLineHeight(font)) / 2;
+        font, searchingText, std::max(1, cardWidth - 2 * LANDING_CARD_PADDING));
+    const int itemCenterY = listStartY + itemHeight / 2;
+    const int textY = itemCenterY - renderer.text.getLineHeight(font) / 2;
     renderer.text.centered(font, textY, searching.c_str());
   } else if (networks.empty()) {
     BaseCarousel::renderShadow(renderer, cardX + 4, listStartY + 4, cardWidth, itemHeight,
@@ -993,7 +1030,9 @@ void WifiSelectionActivity::renderConnectionCard(const int screenWidth, const in
   const int desiredCardHeight = state == WifiSelectionState::CONNECTING ? LIST_ITEM_HEIGHT
                                                                          : connectedCardHeight;
   const int cardHeight = std::max(1, std::min(panelHeight - LANDING_CARD_PADDING, desiredCardHeight));
-  const bool rounded = SETTINGS.bitmapRoundedCorners != 0;
+  // The Wi-Fi transfer/QR card is a utility panel, not a thumbnail. Keep its
+  // geometry square regardless of the library thumbnail-corner preference.
+  constexpr bool rounded = false;
   BaseCarousel::renderShadow(renderer, cardX + 4, cardY + 4, cardWidth, cardHeight,
                              HomeTheme::CarouselShadowStyle::Gray);
   renderer.rectangle.fill(cardX, cardY, cardWidth, cardHeight, false, rounded);
@@ -1002,15 +1041,11 @@ void WifiSelectionActivity::renderConnectionCard(const int screenWidth, const in
   if (state == WifiSelectionState::CONNECTING) {
     const std::string prefix = LanguageManager::translateText("Connecting to ");
     const int innerWidth = std::max(1, cardWidth - 2 * LANDING_CARD_PADDING);
-    const int prefixWidth = renderer.text.getWidth(bodyFont, prefix.c_str(), EpdFontFamily::REGULAR);
-    const int ssidWidth = std::max(1, innerWidth - prefixWidth);
-    const std::string ssid = renderer.text.truncate(bodyFont, selectedSSID.c_str(), ssidWidth,
-                                                    EpdFontFamily::BOLD);
-    const int totalWidth = prefixWidth + renderer.text.getWidth(bodyFont, ssid.c_str(), EpdFontFamily::BOLD);
-    const int textX = cardX + (cardWidth - totalWidth) / 2;
-    const int textY = cardY + (cardHeight - bodyLine) / 2;
-    renderer.text.render(bodyFont, textX, textY, prefix.c_str(), true, EpdFontFamily::REGULAR);
-    renderer.text.render(bodyFont, textX + prefixWidth, textY, ssid.c_str(), true, EpdFontFamily::BOLD);
+    const std::string status = prefix + selectedSSID;
+    const std::string shownStatus = renderer.text.truncate(bodyFont, status.c_str(), innerWidth,
+                                                            EpdFontFamily::REGULAR);
+    renderer.text.centered(bodyFont, cardY + (cardHeight - bodyLine) / 2, shownStatus.c_str(), true,
+                           EpdFontFamily::REGULAR);
     mappedInput.mapLabels("« Back", "", "", "");
     return;
   }
@@ -1093,7 +1128,9 @@ void WifiSelectionActivity::renderScanning(const int screenWidth, const int scre
   const int dividerY = SubPage::header(renderer, "WiFi Networks");
 
   const int centerY = dividerY + (screenHeight - dividerY - 80) / 2;
-  renderer.text.centered(systemFontId(), centerY, "Searching for connections...");
+  ScreenComponents::drawThreeToneLoadingIndicator(renderer, screenWidth / 2, centerY - 28);
+  renderer.text.centered(systemFontId(), centerY + 12,
+                         LanguageManager::translateText("Searching for connections"));
 
   const auto labels = mappedInput.mapLabels("« Back", "", "", "");
 }
@@ -1188,14 +1225,11 @@ void WifiSelectionActivity::renderConnecting(const int screenWidth, const int sc
 
   const int centerY = dividerY + (screenHeight - dividerY - 80) / 2;
 
-  std::string ssidInfo = selectedSSID;
-  std::string connect = "Connecting to";
-  if (ssidInfo.length() > 25) {
-    ssidInfo.replace(22, ssidInfo.length() - 22, "...");
-  }
-  renderer.text.centered(systemFontId(), centerY - 50, connect.c_str());
-  renderer.text.centered(systemFontId(), centerY - 20, ssidInfo.c_str());
-  renderer.text.centered(systemFontId(), centerY + 20, "Please wait...");
+  const std::string status = std::string(LanguageManager::translateText("Connecting to ")) + selectedSSID;
+  const std::string shownStatus = renderer.text.truncate(systemFontId(), status.c_str(), screenWidth - 40,
+                                                         EpdFontFamily::REGULAR);
+  ScreenComponents::drawThreeToneLoadingIndicator(renderer, screenWidth / 2, centerY - 28);
+  renderer.text.centered(systemFontId(), centerY + 20, shownStatus.c_str(), true, EpdFontFamily::REGULAR);
 
   const auto labels = mappedInput.mapLabels("", "", "", "");
 }

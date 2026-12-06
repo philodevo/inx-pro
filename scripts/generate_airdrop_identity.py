@@ -2,10 +2,15 @@
 
 The header holds the fixed binary-plist replies to /Discover and /Ask. It is
 committed so builds need no extra pre-script. After changing NAME, run this
-script and commit the result; `--check` fails when the header is stale.
+script and commit the result; `--check` fails when the header is stale. The
+output goes through clang-format (CLANG_FORMAT or PATH; CI uses version 21) so
+CI's formatting check accepts it.
 """
 from pathlib import Path
 import argparse
+import os
+import shutil
+import subprocess
 import plistlib
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,7 +38,15 @@ def generate():
              f'static const char AD_RECEIVER_NAME[] = "{NAME}";']
     lines += plist_array('AD_DISC_BODY', dict(base, ReceiverMediaCapabilities=b'{"Version":1}'))
     lines += plist_array('AD_ASK_BODY', base)
-    return '\n'.join(lines + [''])
+    return clang_format('\n'.join(lines + ['']))
+
+
+def clang_format(text):
+    binary = os.environ.get('CLANG_FORMAT') or shutil.which('clang-format')
+    if not binary:
+        raise SystemExit('clang-format not found; set CLANG_FORMAT or install clang-format 21')
+    return subprocess.run([binary, '-style=file', f'--assume-filename={OUTPUT}'], input=text, text=True,
+                          capture_output=True, check=True, cwd=ROOT).stdout
 
 
 if __name__ == '__main__':

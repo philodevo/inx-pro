@@ -11,8 +11,15 @@ Inx can receive files from an iPhone (or Mac) over AirDrop on the Picco. It is o
 3. Share a file and pick **Inx Picco** in the AirDrop row.
 4. Tap **Accept** on the Picco (or **Decline**; Back also declines).
 
-Files are saved to `/AirDrop`. A file whose name already exists goes into a numbered subfolder (`/AirDrop/1/…`)
-instead of overwriting. One transfer is limited to 30 MiB.
+Files are saved to `/AirDrop` unless you pick another folder: tap **Folder** on the waiting screen (or press the
+secondary button) and choose `/AirDrop`, the SD card root or any folder from the library. The list comes from the
+library index, so a folder created since the last library refresh shows up after the next one. The choice is kept
+in `/.system/airdrop-folder.txt`; if that folder is later deleted, AirDrop falls back to `/AirDrop`. The screen
+shows the current folder ("Saving to …").
+
+A file whose name already exists in the folder is saved as `Name (1).epub`, `Name (2).epub`, … instead of
+overwriting. While it arrives it is staged as a hidden `.incoming-N.part` file in the same folder. One transfer is
+limited to 30 MiB. The diagnostic log always stays in `/AirDrop`.
 
 While the screen is open, Wi-Fi and Bluetooth are off: AirDrop takes over the radio. Leaving the screen
 (Stop, Back, header X, swipe up) turns Bluetooth back on if it was enabled. After ten minutes without a request
@@ -64,7 +71,8 @@ The serial console also logs `[AIRDROP]` lines with heap figures at each stage.
 
 ## Status
 
-Not yet tested on a Picco. What has been checked:
+Receiving works on the owner's Picco (release 1.3.4.7). Destination folders were added afterwards. Before that
+first test, what had been checked:
 
 - The `picco` firmware builds, and the vendored host tests pass under AddressSanitizer and
   UndefinedBehaviorSanitizer.

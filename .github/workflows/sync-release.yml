@@ -1,6 +1,7 @@
 name: Sync & Release
 # Keeps this fork's main merged with upstream and publishes a Picco release
-# whenever main has changed since the last one.
+# whenever firmware files on main changed since the last one (docs, Markdown and
+# CI-only changes don't release).
 #
 # Releases are tagged <upstream version>.<build>, e.g. 1.3.4.2: the build number
 # reaches the firmware through src/system/ForkBuild.generated.h (see ForkVersion.h),
@@ -68,10 +69,15 @@ jobs:
           base=$(sed -n 's/^version *= *//p' platformio.ini | head -1 | tr -d '[:space:]')
           head=$(git rev-parse HEAD)
           last=$(git tag --list '[0-9]*.[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)
-          if [ -n "$last" ] && [ "$(git rev-parse "$last^{commit}")" = "$head" ] && [ "${{ inputs.force }}" != "true" ]; then
-            echo "Nothing new since $last; no release."
-            echo "release=false" >> "$GITHUB_OUTPUT"
-            exit 0
+          if [ -n "$last" ] && [ "${{ inputs.force }}" != "true" ]; then
+            # Release only for firmware changes: anything outside docs, Markdown,
+            # CI config, the licence and host tests (the submodule counts as firmware).
+            if git diff --quiet "$last" "$head" -- . ':(exclude,glob)**/*.md' ':(exclude)docs' \
+                ':(exclude).github' ':(exclude)LICENSE' ':(exclude)test'; then
+              echo "No firmware changes since $last; no release."
+              echo "release=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
           fi
           n=$(git tag --list "$base.*" | awk -F. -v b="$base." 'index($0, b) == 1 && NF == 4 && $4 ~ /^[0-9]+$/ {print $4}' | sort -n | tail -1)
           n=$(( ${n:-0} + 1 ))

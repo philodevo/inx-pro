@@ -21,6 +21,10 @@
 #if FREEINK_CAP_USB_MSC
 #include "activity/network/UsbFileTransferActivity.h"
 #endif
+#if INX_HAS_AIRDROP
+#include "activity/network/AirDropActivity.h"
+#include "images/AirDropIcon.h"
+#endif
 #include "images/DeviceManagementIcons.h"
 #include "images/DeviceManagementCustomIcons.h"
 #include "images/DeviceManagementWifi.h"
@@ -58,7 +62,13 @@ constexpr DeviceItem fileTransferItems[] = {
     {"Calibre", "Send books to the device from Calibre", DeviceManagementCalibreTransfer, nullptr},
     {"USB", "Transfer books directly over USB", DeviceManagementUsbTransfer, nullptr},
     {"Hotspot", "Create a hotspot for wireless device management", DeviceManagementHotspot, nullptr},
+#if INX_HAS_AIRDROP
+    {"AirDrop", "Receive files from an iPhone or Mac", DeviceManagementAirDrop, "Experimental"},
+#endif
 };
+#if INX_HAS_AIRDROP
+constexpr int kAirDropIndex = 4;
+#endif
 #else
 constexpr int kCalibreIndex = 1;
 constexpr int kCreateHotspotIndex = 2;
@@ -140,6 +150,16 @@ void SyncActivity::activateItem(const int index) {
   NetworkMode mode = NetworkMode::JOIN_NETWORK;
   if (showFileTransfer_ && index == kCalibreIndex) mode = NetworkMode::CONNECT_CALIBRE;
   if (showFileTransfer_ && index == kCreateHotspotIndex) mode = NetworkMode::CREATE_HOTSPOT;
+
+#if INX_HAS_AIRDROP
+  if (showFileTransfer_ && index == kAirDropIndex) {
+    enter(new AirDropActivity(renderer, mappedInput, [this] {
+      exit();
+      updateRequired = true;
+    }));
+    return;
+  }
+#endif
 
 #if FREEINK_CAP_USB_MSC
   if (showFileTransfer_ && index == kUsbFileTransferIndex) {

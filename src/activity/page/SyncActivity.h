@@ -24,6 +24,9 @@ class SyncActivity final : public UiPage {
   void onExit() override;
   void loop() override;
   bool back() override;
+  // main.cpp only asks the current activity, so pass the open sub-screen's answers through.
+  bool preventAutoSleep() override { return subActivity && subActivity->preventAutoSleep(); }
+  bool skipLoopDelay() override { return subActivity && subActivity->skipLoopDelay(); }
 
  private:
   std::unique_ptr<Activity> subActivity;

@@ -4,19 +4,34 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-Inx Pro is C++ (gnu++2a) Arduino/ESP-IDF firmware for ESP32-S3 e-paper readers: the Seeed reTerminal Sticky and the Xteink X4 Pro (both SPI-controller 800x480 panels), plus an experimental port to the LilyGo T5 S3 E-Paper Pro / Pro Lite (raw-parallel ED047TC1, 960x540). It is built with PlatformIO. It started as a fork of CrossPoint but no longer pulls changes from it, so the simulator and some macros still use `CROSSPOINT_*` names.
+Inx Pro is C++ (gnu++2a) Arduino/ESP-IDF firmware for ESP32-S3 e-paper readers: the Seeed reTerminal Sticky, the Xteink X4 Pro, the Murphy M4 and the BOOX/Onyx Picco (all SPI-controller 800x480 panels), plus an experimental port to the LilyGo T5 S3 E-Paper Pro / Pro Lite (raw-parallel ED047TC1, 960x540). It is built with PlatformIO. It started as a fork of CrossPoint but no longer pulls changes from it, so the simulator and some macros still use `CROSSPOINT_*` names.
 
 Hardware access goes through the `freeink-sdk` git submodule. Leave it unmodified (don't hand-edit it). If the folder is empty, run `git submodule update --init --recursive`.
+
+## This fork
+
+This repository (`philodevo/inx-pro`) is a fork of upstream `obijuankenobiii/inx-pro`, kept for the owner's BOOX Picco. Its `main` is upstream's `main` plus a few fork-only commits, and it is the only branch that matters.
+
+- **Automatic sync and releases.** `.github/workflows/sync-release.yml` ("Sync & Release") runs daily, on every push to `main`, and on demand. It merges upstream `main` into `main`. If `main` changed since the last release, it builds the `picco` env and publishes `picco.bin` and `picco-merged.bin` as the latest GitHub release. A merge conflict fails the run (the owner gets an email). Resolve it by merging `upstream/main` into `main` by hand and pushing. GitHub's token can't push changes to `.github/workflows/`, so a sync where upstream edited its workflows also fails; use "Sync fork" on GitHub once.
+- **Four-part versions.** Releases are tagged `<upstream version>.<build>`, for example `1.3.4.5`. The workflow writes the build number to the gitignored `src/system/ForkBuild.generated.h`. `src/system/ForkVersion.h` turns it into `INX_FULL_VERSION`, which is shown in Device Info and on the Update screen and is compared by `OtaUpdater::isUpdateNewer()` across all four parts. Local builds report build 0. Don't edit `[inx] version` or push version tags by hand: the version line stays identical to upstream's so syncs never conflict, and upstream's tag-driven `release.yml` is left byte-identical and stays idle (tags made by the workflow don't trigger it). To force a release, run the workflow with "force".
+- **On-device updates.** `src/network/OtaUpdater.cpp` reads this fork's `releases/latest`, not upstream's, and each device picks its own asset (`picco.bin` here; there is no fallback to another board's image). In-app OTA needs the dual-slot `picco` layout. The BOOX recovery layout has a single app slot, so OTA can't install there.
+- **Keep the fork's diff small.** Every line changed in an upstream file can conflict on a future sync. Prefer new files, build-time inputs and small hooks over rewriting shared code.
+- **Contributing upstream.** Upstream PRs come from a separate branch based on `upstream/main`, never from `main`, so fork-only commits (updater URL, workflows, versioning) don't leak in. The Picco slider lock went upstream this way (`obijuankenobiii/inx-pro#38`).
+- **CI.** Upstream's `ci.yml` only runs on pushes to `master` and on PRs, so it doesn't run on this fork's `main`. The release workflow's `picco` build is the fork's real build check. Still run the checks below locally.
 
 ## Commands
 
 ```sh
 pio run -e sticky                     # default env (default_envs = sticky)
 pio run -e x4pro
+pio run -e murphy_m4
+pio run -e picco                      # BOOX Picco, dual-OTA layout (what the fork releases)
+pio run -e picco-recovery             # BOOX Picco, BOOX Tiles recovery layout (single app slot)
 pio run -e t5s3
 pio run -e sticky -t upload
 pio run -e x4pro -t flashall --upload-port /dev/...   # full image: bootloader + partitions + OTA + app
 pio run -e x4pro -t upload --upload-port /dev/...     # app only
+pio run -e picco -t flashall --upload-port /dev/...   # Picco full image (Inx must be awake: USB is off in deep sleep)
 pio device monitor -e sticky
 python3 scripts/debugging_monitor.py [port]           # needs pyserial colorama matplotlib
 
@@ -25,7 +40,7 @@ CROSSPOINT_SIM_SD=./fs_ pio run -e simulator -t run_simulator       # full devic
 CROSSPOINT_SIM_SD=./fs_ pio run -e simulator_web -t run_simulator   # web dashboard only, http://127.0.0.1:8080/
 ```
 
-CI (`.github/workflows/ci.yml`) runs these checks. Run them before you consider a change done:
+Upstream CI (`.github/workflows/ci.yml`) runs these checks. Run them before you consider a change done:
 
 ```sh
 pio check --fail-on-defect low --fail-on-defect medium --fail-on-defect high   # cppcheck
@@ -34,6 +49,12 @@ pio run
 ```
 
 PR titles must follow Conventional Commits (`feat:`, `fix:`, `chore:` …). A semantic-PR check enforces this.
+
+Several upstream files aren't clang-format clean, and cppcheck already reports defects in code nobody has touched. `bin/clang-format-fix -g` reformats whole files, so in this fork format only the lines you changed:
+
+```sh
+git clang-format --binary "$(which clang-format)" --diff HEAD   # preview; drop --diff to apply
+```
 
 ### Tests
 
@@ -47,15 +68,23 @@ test/run_hyphenation_eval.sh [args]   # compiles into build/hyphenation_eval/ an
 
 ### Several targets, one codebase
 
-`platformio.ini` puts all shared settings in `[s3_common]`. Each device env overrides only the board, flash size, partition table, `-DFREEINK_DEVICE_STICKY` / `-DFREEINK_DEVICE_X4PRO` / `-DFREEINK_DEVICE_LILYGO`, USB/serial setup, and a few extra libraries:
-- **HAL selection:** `lib/hal_sticky`, `lib/hal_x4pro` and `lib/hal_t5s3` export the same `HalDisplay.h` / `HalGPIO.h` interface. Each env uses `lib_ignore` to hide the others, so only one is ever visible. A new HAL must be added to every other env's `lib_ignore`.
-- **Per-device sources:** `src/system/TouchOrientation{Sticky,X4Pro,T5S3}.cpp` are excluded in common and re-added per env. The X4 Pro and T5 S3 also exclude `VoiceNoteActivity.cpp` because they have no microphone. The per-device image tone tables live in each HAL's `ImageToneMap.cpp`.
+`platformio.ini` puts all shared settings in `[s3_common]`. Each device env overrides only the board, flash size, partition table, `-DFREEINK_DEVICE_STICKY` / `-DFREEINK_DEVICE_X4PRO` / `-DFREEINK_DEVICE_MURPHY_M4` / `-DFREEINK_DEVICE_PICCO` / `-DFREEINK_DEVICE_LILYGO`, USB/serial setup, and a few extra libraries:
+- **HAL selection:** `lib/hal_sticky`, `lib/hal_x4pro`, `lib/hal_murphy_m4`, `lib/hal_picco` and `lib/hal_t5s3` export the same `HalDisplay.h` / `HalGPIO.h` interface. Each env uses `lib_ignore` to hide the others, so only one is ever visible. A new HAL must be added to every other env's `lib_ignore`. `lib/hal_ssd1677_window` is a shared windowed-greyscale helper, not a HAL.
+- **Per-device sources:** `src/system/TouchOrientation{Sticky,X4Pro,Picco,T5S3}.cpp` are excluded in common and re-added per env (Murphy M4 reuses the X4 Pro one). Every board except the Sticky also excludes `VoiceNoteActivity.cpp` because it has no microphone. The per-device image tone tables live in each HAL's `ImageToneMap.cpp`.
 - **Device code in shared files:** use the device macros, the `FREEINK_CAP_*` capability macros from freeink-sdk's `BoardConfig.h`, or app-level feature flags set in the env's `build_flags`, such as `INX_HAS_FRONTLIGHT`. Prefer a feature flag over `FREEINK_DEVICE_X4PRO` when the code is about a feature rather than the X4 Pro's panel. The `FREEINK_DEVICE_X4PRO ? 20 : 15`-style layout offsets are X4 Pro bezel-specific. Sticky-only peripherals are the mic, IMU, and temp/humidity sensor. X4 Pro-only peripherals are the frontlight and its SDMMC SD card. The X4 Pro uses 1-bit SDMMC, not SPI, so it needs `USE_BLOCK_DEVICE_INTERFACE`.
 - **Serial:** log through the `INX_SERIAL` macro, not hard-coded `Serial`/`Serial0`. Read the USB comments in `platformio.ini` before changing `ARDUINO_USB_*`. Some settings there were tried and reverted because they made the X4 Pro unflashable or broke the Sticky mic.
-- **Flash size:** the X4 Pro and T5 S3 app partitions are 7.87 MB (builds are about 4.9 MB as of the T5 port). Watch binary growth.
+- **Flash size:** the X4 Pro, T5 S3 and `picco` app partitions are 7.87 MB (Picco builds are about 5.0 MB). Watch binary growth.
 - **T5 S3 display:** freeink-sdk's `LgfxEpdDriver` wraps LovyanGFX from M5GFX. M5GFX bundles miniz deflate symbols that clash with `lib/miniz`, so `scripts/m5gfx_miniz_prefix.py` renames them for M5GFX sources only. Grey levels are an overlay on the last black-and-white push, which is why the T5 tone codes differ from the other boards (see `lib/hal_t5s3/ImageToneMap.cpp`).
 - **Panel size:** `HalDisplay::DISPLAY_WIDTH` / `DISPLAY_HEIGHT` are the SDK's legacy 800x480 constants. Use `renderer.getPanelWidth()` / `getPanelHeight()` or the display's runtime getters instead.
 - **Simulator:** `src/simulator/` holds the shims for the native envs (`-DSIMULATOR`, `SimulatorCompat.h`). The `simulator_web` env compiles only an explicit allow-list of sources.
+
+### BOOX / Onyx Picco
+
+- **Hardware:** ESP32-S3R8 with 16 MB flash and 8 MB PSRAM in DIO mode (`dio_opi`). SSD1677/SSD2677 800x480 panel used in portrait, TMA525C touch at I2C 0x24, two-channel I2C warm/cool frontlight, IMU (flick page turns), RTC, ADC battery with an SGM41562 charger, and a 4-bit SDMMC card (`USE_BLOCK_DEVICE_INTERFACE`). Buttons: power/wake GPIO2 (active low), Up GPIO21, Down GPIO9. Side slide switch on GPIO6: LOW (slider down) reads as "on". Pins come from `BoardConfig::ACTIVE`, recovered from the retail firmware.
+- **Two layouts:** `picco` (`partitions_picco.csv`) has two 7.87 MB OTA slots, so in-app updates work. `picco-recovery` (`partitions_picco_recovery.csv`) matches the BOOX Tiles web flasher: a factory `safeboot` slot, one app slot at `0xE0000`, and `-DINX_PICCO_RECOVERY_LAYOUT=1`. Its merged image leaves `safeboot` empty, so a BOOX "Full flash" with it can remove the BOOX Recovery screen. The owner's device is on `picco`. The BOOX Tiles page (Full flash with `picco-merged.bin`) still works as a USB flasher while Inx is awake.
+- **Display:** `lib/hal_picco/PiccoDisplay` drives FreeInkDisplay directly with its own SSD2677 driver copy, LUTs and windowed greyscale; it doesn't share the Sticky's refresh policy. `serviceIdle()` (main loop) powers the panel off after 1.5 s idle. Panel operations go through `PanelOp`, a non-blocking handshake that stops the power-off from landing in the middle of a refresh issued by an activity's own render task. Keep new panel operations inside a `PanelOp`.
+- **Slide switch:** the "Toggle" setting (`SystemSetting::piccoToggleMode`) chooses Light, Power, Dark mode, Flick to turn, or Light + Lock (`PICCO_TOGGLE_LOCK`). The handlers live in `lib/DeviceRuntime/DeviceRuntime.cpp`. Light + Lock is the frontlight switch while awake. When the device sleeps with the slider down, `HalGPIO::startSliderLockDeepSleep()` disarms the power button, the sleep screen shows an unlock hint, and the slider is watched instead: ext0 on GPIO6 while locked, or one ext1 any-low source on power plus slider while unlocked. A slider-only wake is finished by `DeviceRuntime::earlyBoot()` → `HalGPIO::handleSliderLockWake()`, the first call in `setup()`. It re-arms the wake source and goes straight back to sleep before the display, SD or frontlight start, using an `RTC_DATA_ATTR` marker. Keep that path free of anything that touches peripherals. The BOOX Recovery screen (Power + Up) needs a power-button wake, so it only works with the slider up.
+- **Page-turn buttons:** "Reverse page buttons" is the existing `SystemSetting::sideButtonLayout`. TXT/XTC/PDF/image readers and library paging use it through `Button::PageBack` / `PageForward`. The EPUB reader's `ReaderButtonBindings` swaps its previous-side and next-side action slots to match, and `ButtonMappingActivity` labels each row with the physical button it currently controls.
 
 ### Build-time code generation
 
@@ -107,4 +136,4 @@ If you change a cached binary format, check the documented layouts and version n
 ## Conventions
 
 - Formatting follows `.clang-format`. Files start with a Doxygen `@file` / `@brief` banner (`scripts/add_doxygen_file_banners.py`), and comments are mostly Doxygen style.
-- The version string lives in `[inx] version` in `platformio.ini` and reaches the code as `INX_VERSION`.
+- The version string lives in `[inx] version` in `platformio.ini` and reaches the code as `INX_VERSION`. In this fork, show or compare `INX_FULL_VERSION` (`src/system/ForkVersion.h`), which adds the release build number. Leave the `[inx] version` line to upstream (see "This fork").

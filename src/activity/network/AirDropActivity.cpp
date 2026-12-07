@@ -23,6 +23,8 @@
 #include <cstring>
 
 #include "activity/page/SubPage.h"
+#include "activity/page/components/global/PopUp.h"
+#include "activity/page/components/widget/Library.h"
 #include "system/Bluetooth.h"
 #include "system/Fonts.h"
 #include "system/LanguageManager.h"
@@ -30,8 +32,9 @@
 #include "util/SdIoMutex.h"
 
 namespace {
-constexpr char kFolder[] = "/AirDrop";
+constexpr char kDefaultFolder[] = "/AirDrop";
 constexpr char kLogPath[] = "/AirDrop/last-transfer.log";
+constexpr char kFolderSettingPath[] = "/.system/airdrop-folder.txt";
 constexpr uint32_t kIdleTimeoutMs = 10u * 60u * 1000u;  // stop after ten minutes without progress
 constexpr uint32_t kProgressRedrawMs = 10000;           // e-ink redraws during a transfer
 constexpr uint32_t kDiagnosticMaxBytes = 32768;
@@ -42,6 +45,18 @@ const char* tr(const char* text) { return LanguageManager::translateText(text); 
 
 bool contains(const ButtonBounds& bounds, const int x, const int y) {
   return x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height;
+}
+
+std::string joinPath(const std::string& folder, const std::string& name) {
+  return folder == "/" ? "/" + name : folder + "/" + name;
+}
+
+bool isDirectory(const std::string& path) {
+  if (path == "/") return true;
+  FsFile entry = SdMan.open(path.c_str());
+  const bool directory = entry && entry.isDirectory();
+  if (entry) entry.close();
+  return directory;
 }
 
 void logHeap(const char* stage) {
@@ -63,14 +78,16 @@ void AirDropActivity::onEnter() {
   lastChangeAt = millis();
   logHeap("starting");
 
+  loadDestination();
   bool folderReady;
   {
     SdIoMutex::Lock lock;
-    folderReady = SdMan.ensureDirectoryExists(kFolder);
+    // The diagnostic log always lives in /AirDrop, whichever folder receives the files.
+    folderReady = SdMan.ensureDirectoryExists(kDefaultFolder) && SdMan.ensureDirectoryExists(destination.c_str());
     if (folderReady) diagnosticsFailed = !SdMan.openFileForWrite("AIRDROP", kLogPath, diagnostics);
   }
   if (!folderReady) {
-    fail("Cannot create /AirDrop");
+    fail("Cannot create the destination folder");
     return;
   }
   recordDiagnostics(true);
@@ -192,6 +209,7 @@ const char* AirDropActivity::primaryLabel() const {
 
 const char* AirDropActivity::secondaryLabel() const {
   if (state == State::Asking) return "Decline";
+  if (state == State::Waiting) return "Folder";
   if (state == State::Saved || state == State::TooLarge || (state == State::Error && receiverStarted)) return "Stop";
   return nullptr;
 }
@@ -241,9 +259,127 @@ bool AirDropActivity::secondaryAction() {
     answerRequest(false);
     return false;
   }
+  if (state == State::Waiting) {
+    openFolderPopup();
+    return false;
+  }
   if (!secondaryLabel()) return false;
   leave();
   return true;
+}
+
+void AirDropActivity::loadDestination() {
+  destination = kDefaultFolder;
+  SdIoMutex::Lock lock;
+  FsFile file;
+  if (!SdMan.openFileForRead("AIRDROP", kFolderSettingPath, file)) return;
+  char buffer[256]{};
+  const int n = file.read(reinterpret_cast<uint8_t*>(buffer), sizeof(buffer) - 1);
+  file.close();
+  if (n <= 0) return;
+  std::string path(buffer, static_cast<size_t>(n));
+  while (!path.empty() && (path.back() == '\n' || path.back() == '\r' || path.back() == ' ')) path.pop_back();
+  while (path.size() > 1 && path.back() == '/') path.pop_back();
+  // A folder that was deleted or renamed since falls back to /AirDrop.
+  if (!path.empty() && path[0] == '/' && isDirectory(path)) destination = path;
+}
+
+void AirDropActivity::saveDestination() {
+  SdIoMutex::Lock lock;
+  SdMan.ensureDirectoryExists("/.system");
+  FsFile file;
+  if (!SdMan.openFileForWrite("AIRDROP", kFolderSettingPath, file)) return;
+  file.write(reinterpret_cast<const uint8_t*>(destination.data()), destination.size());
+  file.close();
+}
+
+void AirDropActivity::openFolderPopup() {
+  // The library index supplies the folders, so a new folder appears after a library refresh.
+  folderChoices.clear();
+  folderChoices.push_back(kDefaultFolder);
+  for (const LibraryWidget::Folder& folder : LibraryWidget::folders()) {
+    if (folder.path != kDefaultFolder) folderChoices.push_back(folder.path);
+  }
+  if (std::find(folderChoices.begin(), folderChoices.end(), destination) == folderChoices.end()) {
+    folderChoices.insert(folderChoices.begin() + 1, destination);
+  }
+  folderSelected =
+      static_cast<int>(std::find(folderChoices.begin(), folderChoices.end(), destination) - folderChoices.begin());
+  const PopUpBounds box = PopUp::bounds(renderer, static_cast<int>(folderChoices.size()));
+  const int maxScroll = std::max(0, static_cast<int>(folderChoices.size()) - box.rows);
+  folderScroll = std::max(0, std::min(folderSelected - box.rows + 1, maxScroll));
+  folderPopup = true;
+  needsRender = true;
+}
+
+void AirDropActivity::chooseFolder(const int index) {
+  folderPopup = false;
+  needsRender = true;
+  lastChangeAt = millis();
+  if (index < 0 || index >= static_cast<int>(folderChoices.size())) return;
+  destination = folderChoices[static_cast<size_t>(index)];
+  {
+    SdIoMutex::Lock lock;
+    SdMan.ensureDirectoryExists(destination.c_str());
+  }
+  saveDestination();
+  INX_SERIAL.printf("[AIRDROP] destination %s\n", destination.c_str());
+}
+
+void AirDropActivity::renderFolderPopup() {
+  std::vector<std::string> values(folderChoices.size());
+  std::transform(folderChoices.begin(), folderChoices.end(), values.begin(), [](const std::string& path) {
+    return path == "/" ? std::string(tr("Library (SD card root)")) : path;
+  });
+  const PopUpBounds box = PopUp::bounds(renderer, static_cast<int>(values.size()));
+  PopUp::background(renderer, box);
+  PopUp::title(renderer, box, tr("Save files to"));
+  PopUp::list(renderer, box, values, folderSelected, folderScroll);
+  PopUp::border(renderer, box);
+}
+
+void AirDropActivity::handleFolderPopupInput() {
+  const int count = static_cast<int>(folderChoices.size());
+  const PopUpBounds box = PopUp::bounds(renderer, count);
+  if (mappedInput.hasTouch()) {
+    const bool swipeUp = mappedInput.wasTouchSwipeUp() || mappedInput.wasTouchSwipeUpForRenderer(renderer);
+    const bool swipeDown = mappedInput.wasTouchSwipeDown() || mappedInput.wasTouchSwipeDownForRenderer(renderer);
+    if (swipeUp || swipeDown) {
+      const int maxScroll = std::max(0, count - box.rows);
+      folderScroll = swipeUp ? std::min(folderScroll + box.rows, maxScroll) : std::max(0, folderScroll - box.rows);
+      needsRender = true;
+      return;
+    }
+    float tapNx = 0.0f;
+    float tapNy = 0.0f;
+    if (mappedInput.wasTouchTapInScreen(renderer, tapNx, tapNy)) {
+      const int x = static_cast<int>(tapNx * renderer.getScreenWidth());
+      const int y = static_cast<int>(tapNy * renderer.getScreenHeight());
+      if (!contains({box.x, box.y, box.width, box.height}, x, y)) {
+        folderPopup = false;  // tap outside: keep the current folder
+        needsRender = true;
+        return;
+      }
+      const int optionY = y - box.y - box.header;
+      if (optionY >= 0 && optionY < box.rows * box.row) chooseFolder(folderScroll + optionY / box.row);
+      return;
+    }
+  }
+  if (mappedInput.wasPressed(MappedInputManager::Button::Back)) {
+    folderPopup = false;
+    needsRender = true;
+    return;
+  }
+  if (mappedInput.wasPressed(MappedInputManager::Button::Up) ||
+      mappedInput.wasPressed(MappedInputManager::Button::Down)) {
+    const int delta = mappedInput.wasPressed(MappedInputManager::Button::Up) ? -1 : 1;
+    folderSelected = (folderSelected + count + delta) % count;
+    if (folderSelected < folderScroll) folderScroll = folderSelected;
+    if (folderSelected >= folderScroll + box.rows) folderScroll = folderSelected - box.rows + 1;
+    needsRender = true;
+    return;
+  }
+  if (mappedInput.wasPressed(MappedInputManager::Button::Confirm)) chooseFolder(folderSelected);
 }
 
 void AirDropActivity::render() {
@@ -279,7 +415,9 @@ void AirDropActivity::render() {
       y += 10;
       line("Set AirDrop to Everyone for 10 Minutes", true);
       line("Wi-Fi and Bluetooth are off while receiving", true);
-      line("Files are saved to /AirDrop", true);
+      snprintf(buffer, sizeof(buffer), "%s %s", tr("Saving to"),
+               destination == "/" ? tr("Library (SD card root)") : destination.c_str());
+      line(buffer, true, false);
       break;
     case State::Asking: {
       AdAskInfo request;
@@ -307,7 +445,7 @@ void AirDropActivity::render() {
       break;
     case State::Saved:
       line("Saved");
-      line(savedPath, false, false);
+      line(savedPath.c_str(), false, false);
       if (receivedFiles > 1) {
         snprintf(buffer, sizeof(buffer), "%s: %lu", tr("Files"), static_cast<unsigned long>(receivedFiles));
         line(buffer, true, false);
@@ -332,6 +470,7 @@ void AirDropActivity::render() {
       Button::render(renderer, secondaryButton(), tr(secondary), false, font);
     }
   }
+  if (folderPopup) renderFolderPopup();
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
 }
 
@@ -373,9 +512,9 @@ bool AirDropActivity::receiveStream(void* ctx, const AdStreamEvent event, const 
 void AirDropActivity::abortFile() {
   SdIoMutex::Lock lock;
   if (output) output.close();
-  if (temporaryOwned) SdMan.remove(temporaryPath);
+  if (temporaryOwned) SdMan.remove(temporaryPath.c_str());
   temporaryOwned = false;
-  temporaryPath[0] = 0;
+  temporaryPath.clear();
 }
 
 bool AirDropActivity::beginFile(const char* name, const uint32_t len) {
@@ -385,28 +524,26 @@ bool AirDropActivity::beginFile(const char* name, const uint32_t len) {
     if (*p < 32 || *p == '/' || *p == '\\' || *p == ':') return false;
   }
   SdIoMutex::Lock lock;
-  if (!SdMan.ensureDirectoryExists(kFolder)) return false;
-  snprintf(savedPath, sizeof(savedPath), "%s/%s", kFolder, name);
-  // Never overwrite: a duplicate name goes into the first free numbered subfolder.
-  unsigned collision = 0;
-  while (SdMan.exists(savedPath)) {
-    if (++collision > 9999) return false;
-    snprintf(temporaryPath, sizeof(temporaryPath), "%s/%u", kFolder, collision);
-    if (SdMan.exists(temporaryPath)) {
-      snprintf(savedPath, sizeof(savedPath), "%s/%u/%s", kFolder, collision, name);
-      continue;
-    }
-    if (!SdMan.mkdir(temporaryPath)) return false;
-    snprintf(savedPath, sizeof(savedPath), "%s/%u/%s", kFolder, collision, name);
+  if (!SdMan.ensureDirectoryExists(destination.c_str())) return false;
+  // Never overwrite: a duplicate name becomes "Name (1).ext", "Name (2).ext", ...
+  const std::string original(name);
+  const size_t dot = original.find_last_of('.');
+  const bool hasExtension = dot != std::string::npos && dot > 0;
+  const std::string stem = hasExtension ? original.substr(0, dot) : original;
+  const std::string extension = hasExtension ? original.substr(dot) : std::string();
+  savedPath = joinPath(destination, original);
+  for (unsigned copy = 1; SdMan.exists(savedPath.c_str()); ++copy) {
+    if (copy > 999) return false;
+    savedPath = joinPath(destination, stem + " (" + std::to_string(copy) + ")" + extension);
   }
-  // A short staging name keeps the full filename length available for the final rename.
+  // A short hidden staging name keeps the full filename length available for the final rename.
   unsigned staging = 0;
   do {
     if (++staging > 9999) return false;
-    snprintf(temporaryPath, sizeof(temporaryPath), "%s/.incoming-%u.part", kFolder, staging);
-  } while (SdMan.exists(temporaryPath));
+    temporaryPath = joinPath(destination, ".incoming-" + std::to_string(staging) + ".part");
+  } while (SdMan.exists(temporaryPath.c_str()));
   temporaryOwned = true;
-  if (!SdMan.openFileForWrite("AIRDROP", temporaryPath, output)) return false;
+  if (!SdMan.openFileForWrite("AIRDROP", temporaryPath.c_str(), output)) return false;
   expectedSize = len;
   writtenSize = 0;
   return true;
@@ -439,16 +576,16 @@ bool AirDropActivity::endFile() {
     output.flush();
     ok = writtenSize == expectedSize && output.size() == expectedSize;
     ok = output.close() && ok;
-    if (ok) ok = SdMan.rename(temporaryPath, savedPath);
+    if (ok) ok = SdMan.rename(temporaryPath.c_str(), savedPath.c_str());
   }
   if (!ok) {
     abortFile();
     return false;
   }
-  temporaryPath[0] = 0;
+  temporaryPath.clear();
   temporaryOwned = false;
   receivedFiles++;
-  INX_SERIAL.printf("[AIRDROP] saved %s bytes=%lu\n", savedPath, static_cast<unsigned long>(expectedSize));
+  INX_SERIAL.printf("[AIRDROP] saved %s bytes=%lu\n", savedPath.c_str(), static_cast<unsigned long>(expectedSize));
   return true;
 }
 
@@ -529,6 +666,17 @@ void AirDropActivity::loop() {
     INX_SERIAL.println("[AIRDROP] idle timeout");
     leave();
     return;
+  }
+
+  if (folderPopup) {
+    if (state != State::Waiting) {
+      folderPopup = false;  // a request arrived: the popup gives way to it
+      needsRender = true;
+    } else {
+      handleFolderPopupInput();
+      if (needsRender) render();
+      return;
+    }
   }
 
   // Back, the header close button or a swipe up: decline a pending request, otherwise stop.

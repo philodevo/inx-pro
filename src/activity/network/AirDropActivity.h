@@ -6,7 +6,8 @@
  *
  * The receiver comes from vendor/esp32drop (ESP32Drop, by way of the CrossPoint
  * Reader port). It speaks Apple Wireless Direct Link on the ESP32-S3 radio, so
- * Wi-Fi and Bluetooth are off while this screen is open. Files go to /AirDrop.
+ * Wi-Fi and Bluetooth are off while this screen is open. Files go to /AirDrop or
+ * to the folder chosen with the Folder button, kept in /.system/airdrop-folder.txt.
  */
 
 #if INX_HAS_AIRDROP
@@ -16,6 +17,8 @@
 #include <airdrop/core/ad_cpio_stream.h>
 
 #include <functional>
+#include <string>
+#include <vector>
 
 #include "activity/Activity.h"
 #include "activity/page/components/global/Button.h"
@@ -60,8 +63,15 @@ class AirDropActivity final : public Activity {
   uint32_t expectedSize = 0;
   uint32_t writtenSize = 0;
   uint32_t maxWriteMs = 0;
-  char savedPath[288]{};
-  char temporaryPath[300]{};
+  std::string savedPath;
+  std::string temporaryPath;
+
+  // Destination folder, chosen on the waiting screen.
+  std::string destination;
+  std::vector<std::string> folderChoices;
+  bool folderPopup = false;
+  int folderSelected = 0;
+  int folderScroll = 0;
 
   // Optional log in /AirDrop for diagnosing failed transfers on the device.
   FsFile diagnostics;
@@ -82,6 +92,12 @@ class AirDropActivity final : public Activity {
   ButtonBounds primaryButton() const;
   ButtonBounds secondaryButton() const;
   void render();
+  void loadDestination();
+  void saveDestination();
+  void openFolderPopup();
+  void chooseFolder(int index);
+  void renderFolderPopup();
+  void handleFolderPopupInput();
 
   static bool receiveStream(void* ctx, AdStreamEvent event, const uint8_t* data, uint32_t len);
   bool beginFile(const char* name, uint32_t len);

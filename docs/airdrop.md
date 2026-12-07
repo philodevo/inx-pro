@@ -48,10 +48,14 @@ wolfSSL; see `vendor/esp32drop/README.md`.
 
 ## Memory
 
-- Static internal RAM: about 14 KB more in the `picco` image (AWDL peer and timing tables, frame buffers, TLS
-  contexts), whether or not AirDrop is opened.
-- While open: a 26 KB internal receive ring, task stacks in PSRAM, 256 KiB plus up to 512 KiB of PSRAM for
-  decoding. TLS record buffers go to PSRAM through `src/system/MbedtlsPsramAllocator.cpp`.
+- Static internal RAM: about 1.7 KB in the `picco` image while AirDrop is closed (counters, identity, small
+  state). The large pieces are allocated only while the screen is open and freed when it closes.
+- While open, internal RAM: a 26 KB receive ring, about 8.8 KB of AWDL peer and timing tables and transmit
+  staging frames (allocated by `awdl_begin()`, freed by `awdl_end()`), and a 1.4 KB mDNS reply buffer
+  (`ad_begin()` / `ad_end()`). Removing the receive tap waits for a running tap call, so that buffer is never
+  freed under the frame task.
+- While open, PSRAM: the TLS contexts (about 1.7 KB), task stacks, 256 KiB plus up to 512 KiB for decoding. TLS
+  record buffers go to PSRAM through `src/system/MbedtlsPsramAllocator.cpp`.
 - Flash: about 54 KB.
 
 ## Troubleshooting

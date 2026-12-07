@@ -35,6 +35,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <atomic>
+
 #include "../core/awdl_ack.h"
 #include "../core/awdl_elect.h"
 #include "../core/awdl_frame.h"
@@ -100,8 +102,13 @@ static bool awdl_win_phase(const struct AwdlWinState* w, int64_t* out);
    the two stores can observe it and delete them both. volatile removes the question for
    free; the alternative is a permission that works at -O0 and not at -Os. */
 static volatile bool g_in_tap = false;
-static awdl_rx_tap_fn g_rx_tap = nullptr;
-static void* g_rx_tap_ctx = nullptr;
+/* The tap is swapped from the caller's task while the frame task may be inside it.
+   g_tap_busy brackets every call, so awdl_rx_tap_set() can wait for a running call to
+   finish: once it returns, the old tap and whatever it uses can be freed. Sequentially
+   consistent atomics make the busy/load pair and the store/wait pair exclusive. */
+static std::atomic<bool> g_tap_busy{false};
+static std::atomic<awdl_rx_tap_fn> g_rx_tap{nullptr};
+static std::atomic<void*> g_rx_tap_ctx{nullptr};
 static int build_awdl_data(uint8_t* out, const uint8_t* dst_mac, uint16_t ethertype, const uint8_t* ip, int iplen,
                            uint16_t seq);
 static void build_awdl_data_at(uint8_t* buf, const uint8_t* dst_mac, uint16_t ethertype, int iplen, uint16_t seq);
@@ -142,7 +149,13 @@ static void build_awdl_data_at(uint8_t* buf, const uint8_t* dst_mac, uint16_t et
 // ============================================================================
 
 static uint8_t g_awdl_mac[6] = {0};
-static struct AwdlPeerTable g_peers;
+/* Working tables that exist only while the link is up: awdl_begin() allocates them and
+   awdl_end() frees them, so an application that is not using AWDL does not carry them in
+   internal RAM. Calloc'd, so each begin() starts from the same zeroed state BSS gave the
+   first one. Only the frame task, the cadence task and the netif callbacks touch them,
+   and awdl_end() frees them only after all three have stopped. */
+struct AwdlLinkState;
+static AwdlLinkState* g_link = nullptr;
 static portMUX_TYPE g_mux = portMUX_INITIALIZER_UNLOCKED;  // core-1-only (proc/loop)
 
 // Our AirDrop identity for the mDNS advertisement (Step 3).
@@ -301,16 +314,21 @@ static const double LOCK_WANDER_US = 1500;  // "locked": smoothed track stable
 //            master, but each has its own clock error; if one sender sits 5ms off
 //            the others, the "noise" is really inter-device disagreement and the
 //            estimator should weight or exclude per sender, not average blindly.
-static struct AwdlSrcTable g_srcs;
-// The AW-cycle gauge. Self-contained, dependency-free, and compiled unchanged into
-// tools/test-gauge.sh so it can be scored against a recorded trace on a laptop.
-static ga_t g_gauge;
+// The per-sender table behind ESRC is g_link->srcs. The AW-cycle gauge, g_link->gauge, is self-contained,
+// dependency-free, and compiled unchanged into tools/test-gauge.sh so it can be scored against a recorded trace on a
+// laptop.
+struct AwdlLinkState {
+  struct AwdlPeerTable peers;
+  struct AwdlSrcTable srcs;
+  ga_t gauge;
+  uint8_t mif[AWDL_MIF_MAX];  // send_mif(), cadence task only
+};
 
 // Find (or allocate) this sender's row. Eviction takes the stalest row, so an
 // active sender is never displaced. Caller holds g_mux.
 /* The table, its eviction rule and the statistics are in awdl_src.h, host-tested there.
    This wrapper binds them to the one instance this firmware has. */
-static struct AwdlSrc* src_row(const uint8_t* mac, uint32_t nowms) { return awdl_src_row(&g_srcs, mac, nowms); }
+static struct AwdlSrc* src_row(const uint8_t* mac, uint32_t nowms) { return awdl_src_row(&g_link->srcs, mac, nowms); }
 // THE MEASURED ch6 WINDOW, which is the independent check on the chanseq-derived one.
 // A raw phase sample, (rx_ts - phy_tx) mod AWC, is our clock offset to THAT SENDER's TSF:
 // each sender is individually precise to ~30us, but different senders sit at different TSF
@@ -373,12 +391,12 @@ static void sniffer_cb(void* buf, wifi_promiscuous_pkt_type_t type) {
 }
 
 // ============================================================================
-// Processing (core 1 task). Only this task writes g_peers / counters.
+// Processing (core 1 task). Only this task writes g_link->peers / counters.
 // ============================================================================
 
 /* The table and its eviction rule are in awdl_peer.h, host-tested there. This wrapper
    just binds them to the one instance this firmware has. */
-static struct AwdlPeer* master_row(const uint8_t* addr) { return awdl_peer_row(&g_peers, addr); }
+static struct AwdlPeer* master_row(const uint8_t* addr) { return awdl_peer_row(&g_link->peers, addr); }
 
 // Store EVERY sample; robustness is applied at read time in phase_stats. An insert-time
 // outlier gate starves the ring instead.
@@ -492,7 +510,7 @@ static void handle_sync(const struct AwdlActionHdr* h, const struct AwdlSyncPara
     return;
   }
 
-  uint32_t gph = ga_on_frame(&g_gauge, src, rx_ts, phy_tx, aw_seq_raw);
+  uint32_t gph = ga_on_frame(&g_link->gauge, src, rx_ts, phy_tx, aw_seq_raw);
   if (gph == GA_NONE) {  // gauge not locked, stale, or this sender
     taskEXIT_CRITICAL(&g_mux);
     return;
@@ -753,10 +771,15 @@ static void handle_data(const uint8_t* pl, uint16_t len) {
   //
   // It runs ON THE FRAME TASK, so invariant (a) is the tap's contract too: no Serial, no
   // lwIP, no blocking. Immediate TX is guarded by g_in_tap.
-  if (g_rx_tap && iplen > 0) {
-    g_in_tap = true;
-    g_rx_tap(g_rx_tap_ctx, &pl[10], ip, (size_t)iplen);
-    g_in_tap = false;
+  if (iplen > 0) {
+    g_tap_busy.store(true);
+    const awdl_rx_tap_fn tap = g_rx_tap.load();
+    if (tap) {
+      g_in_tap = true;
+      tap(g_rx_tap_ctx.load(), &pl[10], ip, (size_t)iplen);
+      g_in_tap = false;
+    }
+    g_tap_busy.store(false);
   }
 }
 
@@ -863,7 +886,7 @@ static bool src_untrusted(const uint8_t* mac) {
   // replayed alone the trace's two chronic re-basers feed 410 and 1486 phase samples
   // with zero errors. Whether a re-baser's *chanseq* is equally trustworthy is not
   // something I have measured, so this exclusion stays until it is.
-  return ga_rebase_of(&g_gauge, mac) >= 4;
+  return ga_rebase_of(&g_link->gauge, mac) >= 4;
 }
 
 static uint8_t s_win_state = AWDL_WS_VOID;  // publisher-private: never read g_win unlocked
@@ -886,13 +909,13 @@ static Selection awdl_elect_and_publish() {
   bool used[AWDL_PEERS];
   taskENTER_CRITICAL(&g_mux);
   for (int i = 0; i < AWDL_PEERS; i++) {
-    used[i] = g_peers.row[i].used;
-    n[i] = g_peers.row[i].n;
-    metric[i] = g_peers.row[i].metric;
-    last[i] = g_peers.row[i].last_ms;
-    gapavg[i] = g_peers.row[i].gap_n ? g_peers.row[i].gap_sum / g_peers.row[i].gap_n : 0xffffffff;
-    memcpy(addr[i], g_peers.row[i].addr, 6);
-    memcpy(off[i], g_peers.row[i].off, sizeof(off[i]));
+    used[i] = g_link->peers.row[i].used;
+    n[i] = g_link->peers.row[i].n;
+    metric[i] = g_link->peers.row[i].metric;
+    last[i] = g_link->peers.row[i].last_ms;
+    gapavg[i] = g_link->peers.row[i].gap_n ? g_link->peers.row[i].gap_sum / g_link->peers.row[i].gap_n : 0xffffffff;
+    memcpy(addr[i], g_link->peers.row[i].addr, 6);
+    memcpy(off[i], g_link->peers.row[i].off, sizeof(off[i]));
   }
   taskEXIT_CRITICAL(&g_mux);
 
@@ -976,10 +999,10 @@ static Selection awdl_elect_and_publish() {
     wander = g_pll.wander;
     resid = g_pll.resid;
     pn = g_pll.n;
-    aw_base = g_peers.row[chosen].last_aw_seq;
-    aw_ts = g_peers.row[chosen].last_aw_ts;
-    mcnt = g_peers.row[chosen].master_counter;
-    hel = g_peers.row[chosen].have_election;
+    aw_base = g_link->peers.row[chosen].last_aw_seq;
+    aw_ts = g_link->peers.row[chosen].last_aw_ts;
+    mcnt = g_link->peers.row[chosen].master_counter;
+    hel = g_link->peers.row[chosen].have_election;
     taskEXIT_CRITICAL(&g_mux);
     s.master_counter = mcnt;
     s.have_election = hel;
@@ -1102,7 +1125,7 @@ static uint16_t ch6_mask_measured(int* peak) {
 static int ch6_slot_of(const uint8_t* addr) {
   int idx = -1;
   taskENTER_CRITICAL(&g_mux);
-  const struct AwdlPeer* m = awdl_peer_find(&g_peers, addr);
+  const struct AwdlPeer* m = awdl_peer_find(&g_link->peers, addr);
   if (m && m->have_chseq) idx = awdl_chanseq_first_of(m->chseq, PROBE_CHANNEL);
   taskEXIT_CRITICAL(&g_mux);
   return idx;
@@ -1115,7 +1138,7 @@ static int ch6_slot_of(const uint8_t* addr) {
 static uint16_t ch6_mask_of(const uint8_t* addr) {
   uint16_t mask = 0;
   taskENTER_CRITICAL(&g_mux);
-  const struct AwdlPeer* m = awdl_peer_find(&g_peers, addr);
+  const struct AwdlPeer* m = awdl_peer_find(&g_link->peers, addr);
   if (m && m->have_chseq) mask = awdl_chanseq_mask_of(m->chseq, PROBE_CHANNEL);
   taskEXIT_CRITICAL(&g_mux);
   return mask;
@@ -1152,7 +1175,7 @@ static size_t build_mif(uint8_t* b, const uint8_t* src, const uint8_t* master, c
 // Send a full MIF (subtype 3). This is the peering-critical frame: it is what
 // makes the phone set sent_mif and read our version/devclass + data-path-state.
 static void send_mif(const Selection& s) {
-  static uint8_t buf[AWDL_MIF_MAX];  // the builder refuses anything smaller
+  uint8_t* const buf = g_link->mif;  // AWDL_MIF_MAX: the builder refuses anything smaller
   // Precondition, enforced rather than assumed: there IS an elected master. The only call
   // site, in awdl_cadence_pass(), is gated on s.idx >= 0, and there is deliberately no
   // fallback here that advertises g_awdl_mac when s.idx < 0. Such a fallback is
@@ -1215,8 +1238,11 @@ int awdl_tx_ip6_now(const uint8_t dst[6], uint8_t* buf, size_t len) {
 
 /* --- the RX tap ------------------------------------------------------------------- */
 int awdl_rx_tap_set(awdl_rx_tap_fn fn, void* ctx) {
-  g_rx_tap = fn;
-  g_rx_tap_ctx = ctx;
+  // Never from inside the tap itself: it would wait for its own call to end.
+  g_rx_tap.store(nullptr);
+  while (g_tap_busy.load()) vTaskDelay(1);
+  g_rx_tap_ctx.store(ctx);
+  g_rx_tap.store(fn);
   return 0;
 }
 
@@ -1283,6 +1309,9 @@ struct NetifTxFrame {
   uint8_t buf[AWDL_NETIF_MTU + AWDL_TX_HEADROOM];
 };
 static QueueHandle_t g_netif_txq = nullptr;
+/* Staging frames for the two netif paths, allocated with the link like g_link:
+   [0] awdl_netif_transmit (the single tcpip thread), [1] awdl_netif_flush_tx (cadence). */
+static NetifTxFrame* g_tx_frames = nullptr;
 
 /* Raw AWDL data is neither associated STA traffic nor ordinary SoftAP traffic. The ESP
  * driver accepts it, but its completion callback reports frequent unicast failures and
@@ -1497,7 +1526,7 @@ static esp_err_t awdl_netif_transmit(void* h, void* buffer, size_t len) {
   if (iplen > AWDL_NETIF_MTU) {
     return ESP_OK;
   }
-  static NetifTxFrame tf;  // tcpip thread is single -> safe
+  NetifTxFrame& tf = g_tx_frames[0];  // tcpip thread is single -> safe
   const uint16_t seq = g_awdl_data_seq++;
   tf.len = build_awdl_data(tf.buf, e, ethertype, e + 14, iplen, seq);
   const uint8_t retry_slot = (uint8_t)(seq & (NETIF_TX_RETRY_SLOTS - 1));
@@ -1528,7 +1557,7 @@ static esp_err_t awdl_netif_transmit(void* h, void* buffer, size_t len) {
 // of the window before the drain begins.
 static void awdl_netif_flush_tx(int budget, int64_t deadline_us) {
   if (!g_netif_txq || budget <= 0) return;
-  static NetifTxFrame tf;
+  NetifTxFrame& tf = g_tx_frames[1];
   // Window-gated, and it stays that way -- this was A/B'd on hardware three ways
   // with ping6 over awdl0 (25 probes per run) plus the TLS handshake time:
   //   window-gated only : 0.0% loss, RTT min 11.4 / avg 488.5 / max 968.4 ms, hs 1042-1069ms
@@ -1862,6 +1891,19 @@ esp_err_t awdl_begin(void) {
   g_ring =
       static_cast<RawFrame*>(heap_caps_malloc(sizeof(RawFrame) * RING_SLOTS, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
   if (!g_ring) return ESP_ERR_NO_MEM;
+  g_link =
+      static_cast<AwdlLinkState*>(heap_caps_calloc(1, sizeof(AwdlLinkState), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+  g_tx_frames =
+      static_cast<NetifTxFrame*>(heap_caps_calloc(2, sizeof(NetifTxFrame), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+  if (!g_link || !g_tx_frames) {
+    heap_caps_free(g_tx_frames);
+    heap_caps_free(g_link);
+    heap_caps_free(g_ring);
+    g_tx_frames = nullptr;
+    g_link = nullptr;
+    g_ring = nullptr;
+    return ESP_ERR_NO_MEM;
+  }
 
   awdl_ring_init(&g_ring_cur, RING_SLOTS);
   awdl_winstate_init(&g_win);
@@ -1988,6 +2030,12 @@ esp_err_t awdl_end(void) {
    *    re-initialised by begin() itself; what it does NOT reset is the ND6 seed table,
    *    whose entries name peers this link no longer has. */
   g_nseeded = 0;
+  /* 5. The link's working tables. Every user is gone: both tasks acknowledged, the radio
+   *    callbacks are unregistered and the netif no longer exists. */
+  heap_caps_free(g_tx_frames);
+  g_tx_frames = nullptr;
+  heap_caps_free(g_link);
+  g_link = nullptr;
   g_awdl_stop = false;
   return ESP_OK;
 }

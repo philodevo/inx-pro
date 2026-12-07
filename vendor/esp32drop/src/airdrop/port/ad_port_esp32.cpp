@@ -503,12 +503,18 @@ static int build_mdns_ip6(uint8_t* frame) {
 
 /* The immediate reply, emitted on the frame task the instant a query is seen: one query
  * in, one reply out. */
+/* Allocated by ad_begin() and freed by ad_end() once the tap is removed (awdl_rx_tap_set()
+   waits for a running tap), so it costs no internal RAM while AirDrop is closed. */
+static constexpr size_t AD_RESPOND_FRAME_BYTES = AWDL_TX_HEADROOM + 1400;
+static uint8_t* g_respond_frame = nullptr;
+
 static void ad_respond(const uint8_t querier[6]) {
   /* Its own buffer, never shared with the announcement's: the announcement runs on the
      cadence task at priority 2 and this runs on the frame task at 3, so the frame task
      can preempt a half-built announcement. That is why there were two static buffers
      before this code moved, and it is still why. */
-  static uint8_t frame[AWDL_TX_HEADROOM + 1400];
+  uint8_t* const frame = g_respond_frame;  // AD_RESPOND_FRAME_BYTES, allocated by ad_begin()
+  if (!frame) return;
   int n = build_mdns_ip6(frame);
   /* UNICAST to the querier, not multicast to ff02::fb, and that is measured rather than
    * preferred. esp_wifi_80211_tx refuses a DATA frame whose addr1 is a group address:
@@ -633,14 +639,19 @@ static int g_ec_crt_err = 0, g_ec_key_err = 0;  // mbedTLS certificate/key parse
 // between connections, so connection churn does not fragment the heap. Its record
 // buffers are large allocations, which Inx's esp_mbedtls_mem_calloc() override
 // (src/system/MbedtlsPsramAllocator.cpp) places in PSRAM.
-static mbedtls_entropy_context g_entropy;
-static mbedtls_ctr_drbg_context g_ctr_drbg;
-static mbedtls_x509_crt g_srvcert;
-static mbedtls_pk_context g_pkey;
-static mbedtls_ssl_config g_tlsconf;
-static mbedtls_ssl_cache_context g_cache;  // abbreviated handshakes on sharingd's retries
-static mbedtls_ssl_context g_ssl_ctx;
-static mbedtls_ssl_context* g_ssl = nullptr;  // &g_ssl_ctx while a connection owns it
+/* The TLS contexts live on the heap (PSRAM where there is any) between airdrop_tls_init()
+   and airdrop_tls_release(), so they take no internal RAM while AirDrop is closed. */
+struct AdTlsState {
+  mbedtls_entropy_context entropy;
+  mbedtls_ctr_drbg_context ctr_drbg;
+  mbedtls_x509_crt srvcert;
+  mbedtls_pk_context pkey;
+  mbedtls_ssl_config conf;
+  mbedtls_ssl_cache_context cache;  // abbreviated handshakes on sharingd's retries
+  mbedtls_ssl_context ssl;
+};
+static AdTlsState* g_tls = nullptr;
+static mbedtls_ssl_context* g_ssl = nullptr;  // &g_tls->ssl while a connection owns it
 static bool g_tls_inited = false;             // the contexts above hold allocations
 static int g_tls_fd = -1;
 static bool g_tls_ready = false;
@@ -701,41 +712,49 @@ static void tls_reset_session() {
 // Starts a connection on g_tls_fd. The shared context is already reset.
 static mbedtls_ssl_context* tls_new_session() {
   if (!g_tls_ready) return nullptr;
-  mbedtls_ssl_set_bio(&g_ssl_ctx, nullptr, tls_send, tls_recv, nullptr);
-  return &g_ssl_ctx;
+  mbedtls_ssl_set_bio(&g_tls->ssl, nullptr, tls_send, tls_recv, nullptr);
+  return &g_tls->ssl;
 }
 // Frees everything a previous init took, so a failed init can be retried without leaking
 // (upstream ESP32Drop measured a retry loop that leaked until seeding failed forever).
 static void airdrop_tls_release() {
   g_ssl = nullptr;
   if (g_tls_inited) {
-    mbedtls_ssl_free(&g_ssl_ctx);
-    mbedtls_ssl_cache_free(&g_cache);
-    mbedtls_ssl_config_free(&g_tlsconf);
-    mbedtls_pk_free(&g_pkey);
-    mbedtls_x509_crt_free(&g_srvcert);
-    mbedtls_ctr_drbg_free(&g_ctr_drbg);
-    mbedtls_entropy_free(&g_entropy);
+    mbedtls_ssl_free(&g_tls->ssl);
+    mbedtls_ssl_cache_free(&g_tls->cache);
+    mbedtls_ssl_config_free(&g_tls->conf);
+    mbedtls_pk_free(&g_tls->pkey);
+    mbedtls_x509_crt_free(&g_tls->srvcert);
+    mbedtls_ctr_drbg_free(&g_tls->ctr_drbg);
+    mbedtls_entropy_free(&g_tls->entropy);
   }
+  heap_caps_free(g_tls);
+  g_tls = nullptr;
   g_tls_inited = false;
   g_tls_ready = false;
 }
 static void airdrop_tls_init() {
   if (g_tls_ready) return;
   airdrop_tls_release();
-  mbedtls_entropy_init(&g_entropy);
-  mbedtls_ctr_drbg_init(&g_ctr_drbg);
-  mbedtls_x509_crt_init(&g_srvcert);
-  mbedtls_pk_init(&g_pkey);
-  mbedtls_ssl_config_init(&g_tlsconf);
-  mbedtls_ssl_cache_init(&g_cache);
-  mbedtls_ssl_init(&g_ssl_ctx);
+  g_tls = static_cast<AdTlsState*>(heap_caps_calloc(1, sizeof(AdTlsState), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!g_tls) g_tls = static_cast<AdTlsState*>(heap_caps_calloc(1, sizeof(AdTlsState), MALLOC_CAP_8BIT));
+  if (!g_tls) {
+    g_last_tls_error.store(MBEDTLS_ERR_SSL_ALLOC_FAILED);
+    return;
+  }
+  mbedtls_entropy_init(&g_tls->entropy);
+  mbedtls_ctr_drbg_init(&g_tls->ctr_drbg);
+  mbedtls_x509_crt_init(&g_tls->srvcert);
+  mbedtls_pk_init(&g_tls->pkey);
+  mbedtls_ssl_config_init(&g_tls->conf);
+  mbedtls_ssl_cache_init(&g_tls->cache);
+  mbedtls_ssl_init(&g_tls->ssl);
   g_tls_inited = true;
 #if defined(MBEDTLS_PSA_CRYPTO_C)
   psa_crypto_init();  // some PK/EC paths route through PSA; repeated calls are harmless
 #endif
   static const char kPers[] = "inx-airdrop-tls";
-  int r = mbedtls_ctr_drbg_seed(&g_ctr_drbg, mbedtls_entropy_func, &g_entropy,
+  int r = mbedtls_ctr_drbg_seed(&g_tls->ctr_drbg, mbedtls_entropy_func, &g_tls->entropy,
                                 reinterpret_cast<const unsigned char*>(kPers), sizeof(kPers) - 1);
   if (r) {
     g_last_tls_error.store(r);
@@ -745,26 +764,26 @@ static void airdrop_tls_init() {
   // Everyone-mode AirDrop uses a self-signed P-256 certificate. ECDSA signing takes tens of
   // milliseconds where RSA-2048 took ~300 ms, which upstream found too slow for the
   // sender's channel-6 window, so there is deliberately no RSA fallback.
-  g_ec_crt_err = mbedtls_x509_crt_parse_der(&g_srvcert, AIRDROP_CRT_EC_DER, AIRDROP_CRT_EC_DER_LEN);
+  g_ec_crt_err = mbedtls_x509_crt_parse_der(&g_tls->srvcert, AIRDROP_CRT_EC_DER, AIRDROP_CRT_EC_DER_LEN);
   g_ec_key_err = g_ec_crt_err ? -1
-                              : mbedtls_pk_parse_key(&g_pkey, AIRDROP_KEY_EC_DER, AIRDROP_KEY_EC_DER_LEN, nullptr, 0,
-                                                     mbedtls_ctr_drbg_random, &g_ctr_drbg);
+                              : mbedtls_pk_parse_key(&g_tls->pkey, AIRDROP_KEY_EC_DER, AIRDROP_KEY_EC_DER_LEN, nullptr,
+                                                     0, mbedtls_ctr_drbg_random, &g_tls->ctr_drbg);
   if (g_ec_crt_err || g_ec_key_err) {
     airdrop_tls_release();
     return;
   }
-  r = mbedtls_ssl_config_defaults(&g_tlsconf, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_TRANSPORT_STREAM,
+  r = mbedtls_ssl_config_defaults(&g_tls->conf, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_TRANSPORT_STREAM,
                                   MBEDTLS_SSL_PRESET_DEFAULT);
   if (!r) {
-    mbedtls_ssl_conf_authmode(&g_tlsconf, MBEDTLS_SSL_VERIFY_NONE);  // Everyone mode: no client certificate
-    mbedtls_ssl_conf_rng(&g_tlsconf, mbedtls_ctr_drbg_random, &g_ctr_drbg);
-    mbedtls_ssl_conf_min_tls_version(&g_tlsconf, MBEDTLS_SSL_VERSION_TLS1_2);
-    mbedtls_ssl_conf_max_tls_version(&g_tlsconf, MBEDTLS_SSL_VERSION_TLS1_2);
-    mbedtls_ssl_cache_set_max_entries(&g_cache, 4);
-    mbedtls_ssl_conf_session_cache(&g_tlsconf, &g_cache, mbedtls_ssl_cache_get, mbedtls_ssl_cache_set);
-    r = mbedtls_ssl_conf_own_cert(&g_tlsconf, &g_srvcert, &g_pkey);
+    mbedtls_ssl_conf_authmode(&g_tls->conf, MBEDTLS_SSL_VERIFY_NONE);  // Everyone mode: no client certificate
+    mbedtls_ssl_conf_rng(&g_tls->conf, mbedtls_ctr_drbg_random, &g_tls->ctr_drbg);
+    mbedtls_ssl_conf_min_tls_version(&g_tls->conf, MBEDTLS_SSL_VERSION_TLS1_2);
+    mbedtls_ssl_conf_max_tls_version(&g_tls->conf, MBEDTLS_SSL_VERSION_TLS1_2);
+    mbedtls_ssl_cache_set_max_entries(&g_tls->cache, 4);
+    mbedtls_ssl_conf_session_cache(&g_tls->conf, &g_tls->cache, mbedtls_ssl_cache_get, mbedtls_ssl_cache_set);
+    r = mbedtls_ssl_conf_own_cert(&g_tls->conf, &g_tls->srvcert, &g_tls->pkey);
   }
-  if (!r) r = mbedtls_ssl_setup(&g_ssl_ctx, &g_tlsconf);
+  if (!r) r = mbedtls_ssl_setup(&g_tls->ssl, &g_tls->conf);
   if (r) {
     g_last_tls_error.store(r);
     airdrop_tls_release();
@@ -1644,6 +1663,11 @@ int ad_begin(uint32_t max_receive) {
   /* AWDL must already be up: the identity below is derived from the interface MAC, and
      the mDNS records we are about to advertise are built out of it. */
   awdl_identity(&g_id);
+  if (!g_respond_frame) {
+    g_respond_frame =
+        static_cast<uint8_t*>(heap_caps_malloc(AD_RESPOND_FRAME_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+  }
+  if (!g_respond_frame) return -1;
   awdl_rx_tap_set(ad_rx_tap, nullptr);
   /* No announce callback is registered -- there is no periodic multicast announcement, for
      the reasons set out in the note above ad_respond(). The hook itself stays available. */
@@ -1666,7 +1690,9 @@ bool ad_end() {
   while (g_listener_running.load() && millis() - start < 7000) vTaskDelay(pdMS_TO_TICKS(10));
   if (g_listener_running.load()) return false;
   airdrop_tls_release();
-  awdl_rx_tap_set(nullptr, nullptr);
+  awdl_rx_tap_set(nullptr, nullptr);  // returns once no tap call is running
+  heap_caps_free(g_respond_frame);
+  g_respond_frame = nullptr;
   g_rx_active = false;
   g_approved = false;
   ad_on_stream(nullptr, nullptr);

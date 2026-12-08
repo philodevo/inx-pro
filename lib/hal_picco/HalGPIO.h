@@ -78,6 +78,8 @@ class HalGPIO {
    * Returns normally for every other boot.
    */
   static void handleSliderLockWake();
+  /** Slider wakes handled by handleSliderLockWake() since the last full boot; resets the count. */
+  static uint32_t takeSliderRewakeCount();
   int getBatteryPercentage() const;
   bool isCharging() const;
   bool isUsbConnected() const;

@@ -119,6 +119,9 @@ void HalGPIO::begin() {
   INX_SERIAL.printf("[PICCO][BOOT] reset_reason=%d\n", static_cast<int>(esp_reset_reason()));
   BoardConfig::holdPowerRails();
   if (BoardConfig::ACTIVE.batteryAdc >= 0) pinMode(BoardConfig::ACTIVE.batteryAdc, INPUT);
+  // sleepI2cPeripherals() leaves GPIO12 pulled down in the RTC domain; hand it back to
+  // its power-on (digital, floating) state. RST/INT are reclaimed by the touch begin.
+  rtc_gpio_deinit(GPIO_NUM_12);
 
 
 
@@ -340,6 +343,19 @@ HalGPIO::MotionGesture HalGPIO::readMotionGesture(const uint8_t orientation, con
   return MotionGesture::None;
 }
 
+/**
+ * Puts the parts on the shared I2C bus to sleep, as stock's sleep path does, before the
+ * rails drop: the TMA525C gets SET_POWER(SLEEP) with RST/INT held low (stock
+ * FUN_4200c730), and the QMI8658 is powered down even if this boot never used it,
+ * because it keeps whatever mode an earlier boot left it in. Without this both kept
+ * running through deep sleep.
+ */
+void HalGPIO::sleepI2cPeripherals() {
+  inputMgr.prepareForDeepSleep();
+  if (motionSensorInitialized || imu().begin()) imu().sleep();
+  motionSensorInitialized = false;
+}
+
 void HalGPIO::prepareDeepSleepRails() {
   const auto& power = BoardConfig::ACTIVE.power;
   if (power.latch0 >= 0) {
@@ -358,6 +374,7 @@ void HalGPIO::startSliderLockDeepSleep() {
     startDeepSleep();
     return;
   }
+  sleepI2cPeripherals();
   prepareDeepSleepRails();
   freeink::PowerManager::waitForPowerButtonRelease();
   const bool locked = readSliderLockedDebounced(togglePin);
@@ -367,6 +384,7 @@ void HalGPIO::startSliderLockDeepSleep() {
 }
 
 void HalGPIO::startDeepSleep(const bool wakeOnToggle) {
+  sleepI2cPeripherals();
   prepareDeepSleepRails();
   if (wakeOnToggle && hasToggleSwitch() && !BoardConfig::ACTIVE.input.powerActiveHigh) {
     const int8_t powerPin = BoardConfig::ACTIVE.input.power;

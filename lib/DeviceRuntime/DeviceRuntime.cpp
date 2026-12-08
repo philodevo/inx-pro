@@ -70,6 +70,11 @@ void beforeActivitySwitch(HalDisplay& display, GfxRenderer& renderer, MappedInpu
 
 void startDeepSleep(HalGPIO& gpio) {
 #if FREEINK_DEVICE_PICCO
+  // The I2C LED driver keeps its output through deep sleep, so a light that is on now
+  // (always the case for a Light + Lock sleep, slider down) would glow all night.
+  // Stock puts it in standby here too. Not persisted: BootActivity restores the saved
+  // light state on wake.
+  frontlight.off();
   if (SETTINGS.piccoToggleMode == SystemSetting::PICCO_TOGGLE_LOCK && gpio.hasToggleSwitch()) {
     gpio.startSliderLockDeepSleep();
     return;

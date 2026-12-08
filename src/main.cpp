@@ -57,6 +57,7 @@
 #if FREEINK_CAP_BLE_HID_HOST
 #include "system/BleMapping.h"
 #include "system/Bluetooth.h"
+#include "system/PowerLog.h"
 #endif
 #include "system/PluginManager.h"
 #include "util/LibraryIndexRefresh.h"
@@ -546,6 +547,7 @@ void waitForPowerRelease() {
 }
 
 void enterDeepSleep() {
+  PowerLog::sleep(gpio, currentActivity ? currentActivity->getName() : nullptr);
 #if FREEINK_CAP_BLE_HID_HOST
   stopBluetooth();
 #endif
@@ -603,6 +605,7 @@ void setup() {
   DeviceRuntime::initialize(gpio);
 
   sdCardAvailable = SdMan.begin();
+  PowerLog::boot(gpio);
 
   setupDisplayAndFonts();
 

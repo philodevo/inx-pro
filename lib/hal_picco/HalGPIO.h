@@ -124,6 +124,7 @@ class HalGPIO {
   void serviceTouchGestures();
   void pollBattery() const;
   static void prepareDeepSleepRails();
+  void sleepI2cPeripherals();
 };
 
 extern HalGPIO gpio;

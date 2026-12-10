@@ -40,6 +40,8 @@ freeink::Imu& imu() {
 /** Set while the chip sleeps in slider Lock mode; RTC memory survives deep sleep only. */
 constexpr uint32_t kSliderLockSleepMagic = 0x4C4F434B;  // "LOCK"
 RTC_DATA_ATTR uint32_t sliderLockSleepMarker = 0;
+/** Slider-only wakes that went straight back to sleep since the last full boot. */
+RTC_DATA_ATTR uint32_t sliderRewakeCount = 0;
 
 /**
  * Reads the slide switch until it has held one level for 30 ms (500 ms cap), so a
@@ -108,10 +110,17 @@ void HalGPIO::handleSliderLockWake() {
   }
   // A power-button wake (only possible while unlocked) boots normally.
   if (!sliderWake) return;
+  sliderRewakeCount++;
 
   // GPIO holds from the previous sleep (rails, SD bus, panel RESET) are still latched,
   // so nothing needs powering down again before re-entering sleep.
   deepSleepWithSliderLock(readSliderLockedDebounced(togglePin));
+}
+
+uint32_t HalGPIO::takeSliderRewakeCount() {
+  const uint32_t count = sliderRewakeCount;
+  sliderRewakeCount = 0;
+  return count;
 }
 
 void HalGPIO::begin() {

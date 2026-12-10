@@ -76,8 +76,10 @@ void boot(HalGPIO& gpio) {
   const unsigned long long ext1 =
       cause == ESP_SLEEP_WAKEUP_EXT1 ? static_cast<unsigned long long>(esp_sleep_get_ext1_wakeup_status()) : 0ULL;
   const auto aborted = freeink::PowerManager::takeAbortedSleepInfo();
-  append(gpio, "BOOT", "reset=%d wake=%d ext1=0x%llx slider=%d aborted_sleep=%d", static_cast<int>(esp_reset_reason()),
-         static_cast<int>(cause), ext1, gpio.isToggleSwitchOn() ? 1 : 0, aborted.aborted ? 1 : 0);
+  const auto rewakes = static_cast<unsigned>(HalGPIO::takeSliderRewakeCount());
+  append(gpio, "BOOT", "reset=%d wake=%d ext1=0x%llx slider=%d aborted_sleep=%d slider_rewakes=%u",
+         static_cast<int>(esp_reset_reason()), static_cast<int>(cause), ext1, gpio.isToggleSwitchOn() ? 1 : 0,
+         aborted.aborted ? 1 : 0, rewakes);
 }
 
 void sleep(HalGPIO& gpio, const char* activityName) {

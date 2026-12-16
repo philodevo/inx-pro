@@ -2,6 +2,7 @@
 
 #include <BatteryMonitor.h>
 #include <BoardConfig.h>
+#include <I2cBusLock.h>
 #include <Imu.h>
 #include <HWCDC.h>
 #include <PowerManager.h>
@@ -42,6 +43,35 @@ constexpr uint32_t kSliderLockSleepMagic = 0x4C4F434B;  // "LOCK"
 RTC_DATA_ATTR uint32_t sliderLockSleepMarker = 0;
 /** Slider-only wakes that went straight back to sleep since the last full boot. */
 RTC_DATA_ATTR uint32_t sliderRewakeCount = 0;
+/** Outcome of the last sleepI2cPeripherals(), as HalGPIO::SLEEP_PREP_* bits; read at the next boot. */
+RTC_DATA_ATTR uint8_t lastSleepPrep = 0;
+
+/**
+ * Makes sure the frontlight driver is in standby (reg0 bit 7), the state stock leaves it
+ * in for deep sleep. FrontlightManager::off() writes it but ignores I2C errors, so read it
+ * back and write it again if needed. Returns true once standby is confirmed.
+ */
+bool ensureFrontlightStandby() {
+  const auto& cfg = BoardConfig::ACTIVE.i2cFrontlight;
+  if (cfg.controller != BoardConfig::I2cFrontlightController::PiccoDualLed) return true;
+  // cppcheck-suppress unusedVariable
+  const freeink::I2cBusLock busLock;  // held for its scope: the bus is shared with touch and IMU
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    Wire.beginTransmission(cfg.address);
+    Wire.write(0x00);
+    if (Wire.endTransmission(false) == 0 && Wire.requestFrom(cfg.address, static_cast<uint8_t>(1)) == 1) {
+      const uint8_t reg0 = Wire.read();
+      // Standby with both channel enables (0x14, 0x0b) cleared, as FrontlightManager::applyPicco() writes it.
+      if ((reg0 & 0x9F) == 0x80) return true;
+      Wire.beginTransmission(cfg.address);
+      Wire.write(0x00);
+      Wire.write(static_cast<uint8_t>((reg0 & ~0x1F) | 0x80));
+      Wire.endTransmission();
+    }
+    delay(2);
+  }
+  return false;
+}
 
 /**
  * Reads the slide switch until it has held one level for 30 ms (500 ms cap), so a
@@ -115,6 +145,12 @@ void HalGPIO::handleSliderLockWake() {
   // GPIO holds from the previous sleep (rails, SD bus, panel RESET) are still latched,
   // so nothing needs powering down again before re-entering sleep.
   deepSleepWithSliderLock(readSliderLockedDebounced(togglePin));
+}
+
+uint8_t HalGPIO::takeLastSleepPrep() {
+  const uint8_t prep = lastSleepPrep;
+  lastSleepPrep = 0;
+  return prep;
 }
 
 uint32_t HalGPIO::takeSliderRewakeCount() {
@@ -360,9 +396,12 @@ HalGPIO::MotionGesture HalGPIO::readMotionGesture(const uint8_t orientation, con
  * running through deep sleep.
  */
 void HalGPIO::sleepI2cPeripherals() {
-  inputMgr.prepareForDeepSleep();
-  if (motionSensorInitialized || imu().begin()) imu().sleep();
+  uint8_t prep = SLEEP_PREP_DONE;
+  if (ensureFrontlightStandby()) prep |= SLEEP_PREP_LIGHT_OK;
+  if (inputMgr.prepareForDeepSleep()) prep |= SLEEP_PREP_TOUCH_OK;
+  if ((motionSensorInitialized || imu().begin()) && imu().sleep()) prep |= SLEEP_PREP_IMU_OK;
   motionSensorInitialized = false;
+  lastSleepPrep = prep;
 }
 
 void HalGPIO::prepareDeepSleepRails() {

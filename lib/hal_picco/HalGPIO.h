@@ -80,6 +80,13 @@ class HalGPIO {
   static void handleSliderLockWake();
   /** Slider wakes handled by handleSliderLockWake() since the last full boot; resets the count. */
   static uint32_t takeSliderRewakeCount();
+  /** sleepI2cPeripherals() outcome bits, for the power log. */
+  static constexpr uint8_t SLEEP_PREP_DONE = 0x01;
+  static constexpr uint8_t SLEEP_PREP_LIGHT_OK = 0x02;
+  static constexpr uint8_t SLEEP_PREP_TOUCH_OK = 0x04;
+  static constexpr uint8_t SLEEP_PREP_IMU_OK = 0x08;
+  /** Outcome of the previous boot's sleepI2cPeripherals() (0 if it did not run); resets it. */
+  static uint8_t takeLastSleepPrep();
   int getBatteryPercentage() const;
   bool isCharging() const;
   bool isUsbConnected() const;

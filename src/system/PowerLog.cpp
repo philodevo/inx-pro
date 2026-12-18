@@ -77,7 +77,7 @@ void boot(HalGPIO& gpio) {
       cause == ESP_SLEEP_WAKEUP_EXT1 ? static_cast<unsigned long long>(esp_sleep_get_ext1_wakeup_status()) : 0ULL;
   const auto aborted = freeink::PowerManager::takeAbortedSleepInfo();
   const auto rewakes = static_cast<unsigned>(HalGPIO::takeSliderRewakeCount());
-  // prep: bit0 sleep prep ran, bit1 light in standby, bit2 touch sleep sent, bit3 IMU powered down.
+  // prep: bit0 sleep prep ran, bit1 light in standby, bit2 touch acknowledged sleep, bit3 IMU powered down.
   const auto prep = static_cast<unsigned>(HalGPIO::takeLastSleepPrep());
   append(gpio, "BOOT", "reset=%d wake=%d ext1=0x%llx slider=%d aborted_sleep=%d slider_rewakes=%u prep=0x%x",
          static_cast<int>(esp_reset_reason()), static_cast<int>(cause), ext1, gpio.isToggleSwitchOn() ? 1 : 0,

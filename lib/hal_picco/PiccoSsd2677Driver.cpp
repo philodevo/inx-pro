@@ -387,6 +387,12 @@ void PiccoSsd2677Driver::displayGray(EpdBus& bus, const uint8_t* fb, bool turnOf
 
 void PiccoSsd2677Driver::deepSleep(EpdBus& bus) {
   powerOffBetweenFrames(bus);
+  if (!isSticky()) {
+    // Picco: enter deep sleep from a freshly reset controller, as after a power cut,
+    // so no state left from earlier frames can keep its analog side running.
+    bus.reset();
+    bus.waitBusy(" SSD2677 sleep reset");
+  }
   // Stock (FUN_4200b608): 0x07 with the 0xA5 check code.
   bus.cmd(CMD_DEEP_SLEEP);
   bus.data(0xA5);

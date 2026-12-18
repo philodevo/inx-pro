@@ -47,6 +47,22 @@ RTC_DATA_ATTR uint32_t sliderRewakeCount = 0;
 RTC_DATA_ATTR uint8_t lastSleepPrep = 0;
 
 /**
+ * Soft-resets the QMI8658 (RESET register 0x60 <- 0xB0), as a power cut would, so the
+ * power-down that follows starts from its reset state. Either SA0 address may be fitted.
+ */
+void resetImu() {
+  if (BoardConfig::ACTIVE.sensors.imuType != BoardConfig::ImuType::Qmi8658) return;
+  const freeink::I2cBusLock busLock;  // cppcheck-suppress unusedVariable
+  for (const uint8_t addr : {uint8_t{0x6A}, uint8_t{0x6B}}) {
+    Wire.beginTransmission(addr);
+    Wire.write(0x60);
+    Wire.write(0xB0);
+    Wire.endTransmission();
+  }
+  delay(20);
+}
+
+/**
  * Makes sure the frontlight driver is in standby (reg0 bit 7), the state stock leaves it
  * in for deep sleep. FrontlightManager::off() writes it but ignores I2C errors, so read it
  * back and write it again if needed. Returns true once standby is confirmed.
@@ -390,7 +406,8 @@ HalGPIO::MotionGesture HalGPIO::readMotionGesture(const uint8_t orientation, con
 
 /**
  * Puts the parts on the shared I2C bus to sleep, as stock's sleep path does, before the
- * rails drop: the TMA525C gets SET_POWER(SLEEP) with RST/INT held low (stock
+ * rails drop. The touch controller and IMU are reset first, so each sleep starts from the
+ * state a power cut leaves them in (standby drain came back days after a power cut): the TMA525C gets SET_POWER(SLEEP) with RST/INT held low (stock
  * FUN_4200c730), and the QMI8658 is powered down even if this boot never used it,
  * because it keeps whatever mode an earlier boot left it in. Without this both kept
  * running through deep sleep.
@@ -399,7 +416,8 @@ void HalGPIO::sleepI2cPeripherals() {
   uint8_t prep = SLEEP_PREP_DONE;
   if (ensureFrontlightStandby()) prep |= SLEEP_PREP_LIGHT_OK;
   if (inputMgr.prepareForDeepSleep()) prep |= SLEEP_PREP_TOUCH_OK;
-  if ((motionSensorInitialized || imu().begin()) && imu().sleep()) prep |= SLEEP_PREP_IMU_OK;
+  resetImu();
+  if (imu().begin() && imu().sleep()) prep |= SLEEP_PREP_IMU_OK;
   motionSensorInitialized = false;
   lastSleepPrep = prep;
 }

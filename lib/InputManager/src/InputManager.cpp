@@ -287,12 +287,16 @@ bool InputManager::prepareForDeepSleep() {
 
 
 
+    // Reset and re-init the controller first, as after a power cut, so it sleeps from a
+    // known state; returns true only once it has acknowledged the sleep command.
+    beginTma525c();
     static const uint8_t sleepCmd[] = {0x05, 0x00, 0x01, 0x08};
     Wire.beginTransmission(t.i2cAddress);
     Wire.write(sleepCmd, sizeof(sleepCmd));
-    const bool ok = Wire.endTransmission() == 0;
+    bool ok = Wire.endTransmission() == 0;
     uint8_t buf[16];
-    if (ok && piccoWaitInt(t.irq, 500)) piccoReadReport(t.i2cAddress, buf, sizeof(buf));
+    ok = ok && piccoWaitInt(t.irq, 500);
+    if (ok) piccoReadReport(t.i2cAddress, buf, sizeof(buf));
     if (t.irq >= 0) detachInterrupt(t.irq);
     for (const int8_t pin : {t.reset, t.irq, int8_t(12)}) {
       if (pin < 0) continue;

@@ -2,7 +2,7 @@
 
 /**
  * @file TouchCheckActivity.h
- * @brief Recalibrates the Picco's touch controller, then shows which screen strips respond.
+ * @brief Restarts the Picco's touch controller with the glass clear, then shows which screen strips respond.
  */
 
 #if FREEINK_DEVICE_PICCO
@@ -14,7 +14,7 @@
 
 #include "activity/Activity.h"
 
-/** Usable with the buttons alone: power recalibrates again, holding Up leaves. */
+/** Usable with the buttons alone: power restarts it again, holding Up leaves. */
 class TouchCheckActivity final : public Activity {
  public:
   TouchCheckActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, std::function<void()> onClose);
@@ -26,8 +26,8 @@ class TouchCheckActivity final : public Activity {
 
  private:
   const std::function<void()> onClose_;
-  InputManager::TouchRecalibration result_;
-  /** Waiting for the glass to be clear before recalibrating. */
+  bool ready_ = false;
+  /** Waiting for the glass to be clear before the restart. */
   bool waiting_ = true;
   unsigned long waitStartedAt_ = 0;
   unsigned long clearSince_ = 0;
@@ -35,8 +35,10 @@ class TouchCheckActivity final : public Activity {
   uint32_t stripsDrawn_ = 0;
 
   void startWaiting();
-  void recalibrate();
+  void restartTouch();
   void logResult();
+  /** Closes the screen, or restarts the device when touch never answered. */
+  void close();
   void render();
 };
 

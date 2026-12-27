@@ -62,7 +62,7 @@ const char* actionDescription(const char* name) {
   if (name == nullptr) return "";
   if (strcmp(name, "Delete Cache") == 0) return "Remove generated cache files";
   if (strcmp(name, "Generate Metadata") == 0) return "Build metadata for your books";
-  if (strcmp(name, "Recalibrate touch") == 0) return "Fix and test the touchscreen";
+  if (strcmp(name, "Recalibrate touch") == 0) return "Restart and test the touchscreen";
   return "";
 }
 

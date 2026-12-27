@@ -345,14 +345,14 @@ bool HalGPIO::touchSwipeEnd(float& nx, float& ny) const {
   return true;
 }
 
-InputManager::TouchRecalibration HalGPIO::recalibrateTouch() {
-  const auto result = inputMgr.recalibrateTma525c();
+bool HalGPIO::restartTouch() {
+  const bool ready = inputMgr.restartTma525c();
   restoreTouchBusSettings();
   touchGesture = {};
   lastTouchPressed = false;
   suppressTouchUntilRelease = false;
   touchSwipeDirection = TouchSwipe::None;
-  return result;
+  return ready;
 }
 
 void HalGPIO::ignoreCurrentTouchUntilRelease() {

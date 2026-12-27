@@ -46,8 +46,8 @@ class HalGPIO {
   /** Of those, touches that started within 3 s of boot. */
   uint16_t earlyTouchCount() const { return earlyTouchCount_; }
   uint8_t maxTouchContacts() const { return inputMgr.maxTouchContacts(); }
-  /** See InputManager::recalibrateTma525c(). */
-  InputManager::TouchRecalibration recalibrateTouch();
+  /** Restarts the touch controller while the device runs. True when it is ready again. */
+  bool restartTouch();
   bool wasTouchPressedAt(float& nx, float& ny) const;
   bool isTouchHeldAt(float& nx, float& ny) const;
   bool wasTouchActivity() const;

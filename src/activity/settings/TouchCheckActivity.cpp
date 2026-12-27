@@ -8,6 +8,7 @@
 #if FREEINK_DEVICE_PICCO
 
 #include <GfxRenderer.h>
+#include <esp_system.h>
 
 #include <algorithm>
 #include <utility>
@@ -21,7 +22,7 @@
 namespace {
 /** Time the glass must stay clear, so the finger that opened this screen is well away. */
 constexpr unsigned long kClearMs = 3000;
-/** A stuck phantom touch must not block the recalibration that could clear it. */
+/** A stuck phantom touch must not block the restart that could clear it. */
 constexpr unsigned long kMaxWaitMs = 10000;
 /** First strip below the title and instructions. */
 constexpr int kFirstStrip = 4;
@@ -47,24 +48,42 @@ void TouchCheckActivity::startWaiting() {
   waitStartedAt_ = clearSince_ = millis();
 }
 
-void TouchCheckActivity::recalibrate() {
-  result_ = gpio.recalibrateTouch();
+void TouchCheckActivity::restartTouch() {
+  ready_ = gpio.restartTouch();
   waiting_ = false;
   stripsSeen_ = 0;
   render();
 }
 
 void TouchCheckActivity::logResult() {
-  if (!waiting_) PowerLog::touchRecalibrated(gpio, result_.ready, result_.baselines, stripsSeen_);
+  if (!waiting_) PowerLog::touchRestarted(gpio, ready_, stripsSeen_);
+}
+
+void TouchCheckActivity::close() {
+  if (!waiting_ && stripsSeen_ == 0) {
+    // Never leave the user with a touchscreen this screen may have switched off.
+    logResult();
+    esp_restart();
+  }
+  onClose_();
 }
 
 void TouchCheckActivity::loop() {
-  if (SubPage::closeInput(renderer, mappedInput, onClose_)) return;
+  // Only strips that really reported the finger count; nothing is filled in between them.
+  float nx = 0.0f;
+  float ny = 0.0f;
+  if (!waiting_ &&
+      (mappedInput.isTouchHeldInScreen(renderer, nx, ny) || mappedInput.wasTouchPressedInScreen(renderer, nx, ny))) {
+    const int strip = std::clamp(static_cast<int>(ny * HalGPIO::TOUCH_STRIPS), 0, HalGPIO::TOUCH_STRIPS - 1);
+    stripsSeen_ |= 1u << strip;
+  }
+
+  if (SubPage::closeInput(renderer, mappedInput, [this] { close(); })) return;
 
   if (waiting_) {
     const unsigned long now = millis();
     if (mappedInput.isTouchPressed()) clearSince_ = now;
-    if (now - clearSince_ >= kClearMs || now - waitStartedAt_ >= kMaxWaitMs) recalibrate();
+    if (now - clearSince_ >= kClearMs || now - waitStartedAt_ >= kMaxWaitMs) restartTouch();
     return;
   }
 
@@ -74,13 +93,6 @@ void TouchCheckActivity::loop() {
     return;
   }
 
-  // Only strips that really reported the finger count; nothing is filled in between them.
-  float nx = 0.0f;
-  float ny = 0.0f;
-  if (mappedInput.isTouchHeldInScreen(renderer, nx, ny) || mappedInput.wasTouchPressedInScreen(renderer, nx, ny)) {
-    const int strip = std::clamp(static_cast<int>(ny * HalGPIO::TOUCH_STRIPS), 0, HalGPIO::TOUCH_STRIPS - 1);
-    stripsSeen_ |= 1u << strip;
-  }
   // Drawing blocks for a refresh, so wait until the finger is up.
   if (stripsSeen_ != stripsDrawn_ && !mappedInput.isTouchPressed()) render();
 }
@@ -97,14 +109,17 @@ void TouchCheckActivity::render() {
   if (waiting_) {
     const int middle = height / 2;
     renderer.text.centered(font, middle - 40, "Keep your hands off the screen", true, EpdFontFamily::BOLD);
-    renderer.text.centered(font, middle, "Recalibrating in a few seconds.", true, EpdFontFamily::REGULAR);
+    renderer.text.centered(font, middle, "Restarting touch in a few seconds.", true, EpdFontFamily::REGULAR);
   } else {
-    const char* status = !result_.ready      ? "The touch controller did not answer."
-                         : result_.baselines ? "Recalibrated. Slide a finger slowly down the screen."
-                                             : "Restarted. Slide a finger slowly down the screen.";
-    renderer.text.centered(smallFont, 80, status, true, EpdFontFamily::REGULAR);
+    renderer.text.centered(
+        smallFont, 80,
+        ready_ ? "Touch restarted. Slide a finger slowly down the screen." : "The touch controller did not answer.",
+        true, EpdFontFamily::REGULAR);
     renderer.text.centered(smallFont, 104, "Bands that stay white did not respond.", true, EpdFontFamily::REGULAR);
-    renderer.text.centered(smallFont, 128, "Power: again.  Hold Up: close.", true, EpdFontFamily::REGULAR);
+    renderer.text.centered(
+        smallFont, 128,
+        stripsSeen_ == 0 ? "Nothing responds? Hold Up: restart the Picco." : "Power: again.  Hold Up: close.", true,
+        EpdFontFamily::REGULAR);
     for (int strip = kFirstStrip; strip < HalGPIO::TOUCH_STRIPS; ++strip) {
       const int top = strip * height / HalGPIO::TOUCH_STRIPS;
       const int bottom = (strip + 1) * height / HalGPIO::TOUCH_STRIPS;

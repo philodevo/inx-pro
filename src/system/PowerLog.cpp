@@ -86,9 +86,8 @@ void boot(HalGPIO& gpio) {
          static_cast<unsigned>(gpio.maxTouchContacts()));
 }
 
-void touchRecalibrated(HalGPIO& gpio, const bool ready, const bool baselines, const unsigned stripsSeen) {
-  append(gpio, "TOUCH", "recalibrated ready=%d baselines=%d strips_seen=0x%05x", ready ? 1 : 0, baselines ? 1 : 0,
-         stripsSeen);
+void touchRestarted(HalGPIO& gpio, const bool ready, const unsigned stripsSeen) {
+  append(gpio, "TOUCH", "restarted ready=%d strips_seen=0x%05x", ready ? 1 : 0, stripsSeen);
 }
 
 void sleep(HalGPIO& gpio, const char* activityName) {
@@ -112,7 +111,7 @@ void sleep(HalGPIO& gpio, const char* activityName) {
 
 namespace PowerLog {
 void boot(HalGPIO&) {}
-void touchRecalibrated(HalGPIO&, bool, bool, unsigned) {}
+void touchRestarted(HalGPIO&, bool, unsigned) {}
 void sleep(HalGPIO&, const char*) {}
 }  // namespace PowerLog
 

@@ -18,6 +18,7 @@
 #include "state/SystemSetting.h"
 #include "PiccoCharger.h"
 
+#include <algorithm>
 #include <cmath>
 #include <ctime>
 
@@ -289,6 +290,9 @@ void HalGPIO::update() {
 
       const float screenNx = 1.0f - ny;
       const float screenNy = nx;
+      const int strip = std::clamp(static_cast<int>(screenNy * TOUCH_STRIPS), 0, TOUCH_STRIPS - 1);
+      ++touchStripCounts_[strip];
+      if (millis() < 3000) ++earlyTouchCount_;
       const auto& touch = BoardConfig::ACTIVE.touch;
       LOG_INF("INPUT",
               "Picco touch pressed native=(%.3f,%.3f) mapped=(%u,%u) screen=(%.3f,%.3f) rawRange=x:%u..%u y:%u..%u",
@@ -339,6 +343,16 @@ bool HalGPIO::touchSwipeEnd(float& nx, float& ny) const {
   nx = touchSwipeEndNx;
   ny = touchSwipeEndNy;
   return true;
+}
+
+InputManager::TouchRecalibration HalGPIO::recalibrateTouch() {
+  const auto result = inputMgr.recalibrateTma525c();
+  restoreTouchBusSettings();
+  touchGesture = {};
+  lastTouchPressed = false;
+  suppressTouchUntilRelease = false;
+  touchSwipeDirection = TouchSwipe::None;
+  return result;
 }
 
 void HalGPIO::ignoreCurrentTouchUntilRelease() {

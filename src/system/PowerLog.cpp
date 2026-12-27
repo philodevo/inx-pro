@@ -82,9 +82,23 @@ void boot(HalGPIO& gpio) {
   append(gpio, "BOOT", "reset=%d wake=%d ext1=0x%llx slider=%d aborted_sleep=%d slider_rewakes=%u prep=0x%x",
          static_cast<int>(esp_reset_reason()), static_cast<int>(cause), ext1, gpio.isToggleSwitchOn() ? 1 : 0,
          aborted.aborted ? 1 : 0, rewakes, prep);
+  append(gpio, "TOUCH", "start ready=%d contacts=%u", gpio.hasTouch() ? 1 : 0,
+         static_cast<unsigned>(gpio.maxTouchContacts()));
+}
+
+void touchRecalibrated(HalGPIO& gpio, const bool ready, const bool baselines, const unsigned stripsSeen) {
+  append(gpio, "TOUCH", "recalibrated ready=%d baselines=%d strips_seen=0x%05x", ready ? 1 : 0, baselines ? 1 : 0,
+         stripsSeen);
 }
 
 void sleep(HalGPIO& gpio, const char* activityName) {
+  char strips[HalGPIO::TOUCH_STRIPS * 6 + 1] = {};
+  int used = 0;
+  for (int i = 0; i < HalGPIO::TOUCH_STRIPS; ++i) {
+    used += snprintf(strips + used, sizeof(strips) - static_cast<size_t>(used), i ? ",%u" : "%u",
+                     static_cast<unsigned>(gpio.touchStripCount(i)));
+  }
+  append(gpio, "TOUCH", "early=%u strips=%s", static_cast<unsigned>(gpio.earlyTouchCount()), strips);
   append(gpio, "SLEEP", "awake_s=%lu screen=%s toggle=%u slider=%d light=%u bt=%d flick=%u",
          static_cast<unsigned long>(millis() / 1000), activityName ? activityName : "-",
          static_cast<unsigned>(SETTINGS.piccoToggleMode), gpio.isToggleSwitchOn() ? 1 : 0,
@@ -98,6 +112,7 @@ void sleep(HalGPIO& gpio, const char* activityName) {
 
 namespace PowerLog {
 void boot(HalGPIO&) {}
+void touchRecalibrated(HalGPIO&, bool, bool, unsigned) {}
 void sleep(HalGPIO&, const char*) {}
 }  // namespace PowerLog
 

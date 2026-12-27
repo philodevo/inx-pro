@@ -38,6 +38,16 @@ class HalGPIO {
   bool wasToggleSwitchChanged() const;
   bool hasTouch() const;
   bool isTouchPressed() const;
+
+  /** Horizontal strips of the upright screen that touches are counted in; strip 0 is at the top. */
+  static constexpr int TOUCH_STRIPS = 20;
+  /** Touches that started in each strip since boot. Counts only: positions could reveal typed text. */
+  uint16_t touchStripCount(int strip) const { return touchStripCounts_[strip]; }
+  /** Of those, touches that started within 3 s of boot. */
+  uint16_t earlyTouchCount() const { return earlyTouchCount_; }
+  uint8_t maxTouchContacts() const { return inputMgr.maxTouchContacts(); }
+  /** See InputManager::recalibrateTma525c(). */
+  InputManager::TouchRecalibration recalibrateTouch();
   bool wasTouchPressedAt(float& nx, float& ny) const;
   bool isTouchHeldAt(float& nx, float& ny) const;
   bool wasTouchActivity() const;
@@ -108,6 +118,8 @@ class HalGPIO {
  private:
   InputManager inputMgr;
   TouchGestureClassifier touchGesture;
+  uint16_t touchStripCounts_[TOUCH_STRIPS] = {};
+  uint16_t earlyTouchCount_ = 0;
   unsigned long nextTouchRetryMs = 0;
   uint8_t touchPressedEvents = 0;
   uint8_t touchReleasedEvents = 0;

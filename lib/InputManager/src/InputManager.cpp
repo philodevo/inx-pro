@@ -2420,6 +2420,63 @@ void InputManager::beginTma525c() {
 #endif
 }
 
+namespace {
+/** Sends a PIP application command and waits for its reply; true when the controller reports success. */
+bool piccoCommand(const uint8_t command, const int param = -1) {
+  const auto& t = BoardConfig::ACTIVE.touch;
+  uint8_t packet[8] = {0x04, 0x00, 0x05, 0x00, 0x2F, 0x00, command, 0x00};
+  size_t length = 7;
+  if (param >= 0) {
+    packet[2] = 0x06;
+    packet[7] = static_cast<uint8_t>(param);
+    length = 8;
+  }
+  Wire.beginTransmission(t.i2cAddress);
+  Wire.write(packet, length);
+  if (Wire.endTransmission() != 0) return false;
+
+  uint8_t reply[128];
+  const unsigned long startedAt = millis();
+  // Touch reports may still be queued ahead of the reply.
+  for (uint8_t attempt = 0; attempt < 8; ++attempt) {
+    const unsigned long elapsed = millis() - startedAt;
+    if (elapsed >= 1000 || !piccoWaitInt(t.irq, 1000 - elapsed)) return false;
+    const uint16_t len = piccoReadReport(t.i2cAddress, reply, sizeof(reply));
+    if (len >= 6 && reply[2] == 0x1F && (reply[4] & 0x7F) == command) return reply[5] == 0;
+  }
+  return false;
+}
+}
+
+InputManager::TouchRecalibration InputManager::recalibrateTma525c() {
+  constexpr uint8_t kSuspendScanning = 0x03;
+  constexpr uint8_t kResumeScanning = 0x04;
+  constexpr uint8_t kInitializeBaselines = 0x29;
+  constexpr int kAllSensors = 0x07;  // mutual, self and button sensing
+
+  cancelMultiTouchGesture();
+  touchSnapshot = {};
+  touchSnapshot.idsStable = true;
+  touchPressed = false;
+  touchPoint.valid = false;
+
+  TouchRecalibration result;
+  beginTma525c();
+  // Baselines live in the controller's RAM. Its stored factory calibration (command 0x28)
+  // is deliberately left alone: a bad run of that would outlast a power cut.
+  if (touchDataEnabled && piccoCommand(kSuspendScanning)) {
+    result.baselines = piccoCommand(kInitializeBaselines, kAllSensors);
+    // Never leave it with scanning off.
+    if (!piccoCommand(kResumeScanning)) {
+      result.baselines = false;
+      beginTma525c();
+    }
+  }
+  result.ready = touchDataEnabled;
+  LOG_INF("PICCO-INPUT", "TMA525C recalibrate ready=%d baselines=%d", result.ready ? 1 : 0, result.baselines ? 1 : 0);
+  return result;
+}
+
 void InputManager::pollTma525c(const unsigned long now) {
   if (!touchDataEnabled) return;
   const auto& t = BoardConfig::ACTIVE.touch;

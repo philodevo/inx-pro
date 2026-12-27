@@ -35,6 +35,7 @@
 #include "ReaderFontSettingsDraw.h"
 #include "MetadataGeneratorActivity.h"
 #include "ThemePickerActivity.h"
+#include "TouchCheckActivity.h"
 #include "images/Close.h"
 #include "images/LibraryFilterLeft.h"
 #include "images/LibraryFilterRight.h"
@@ -61,6 +62,7 @@ const char* actionDescription(const char* name) {
   if (name == nullptr) return "";
   if (strcmp(name, "Delete Cache") == 0) return "Remove generated cache files";
   if (strcmp(name, "Generate Metadata") == 0) return "Build metadata for your books";
+  if (strcmp(name, "Recalibrate touch") == 0) return "Fix and test the touchscreen";
   return "";
 }
 
@@ -580,6 +582,16 @@ void CategorySettingsActivity::setupMenu() {
               }));
               return;
             }
+#if FREEINK_DEVICE_PICCO
+            if (strcmp(settingPtr->name, "Recalibrate touch") == 0) {
+              exitActivity();
+              enterNewActivity(new TouchCheckActivity(renderer, mappedInput, [this] {
+                exitActivity();
+                updateRequired = true;
+              }));
+              return;
+            }
+#endif
 #if FREEINK_CAP_BLE_HID_HOST
             if (strcmp(settingPtr->name, "Bluetooth") == 0) {
               exitActivity();

@@ -22,6 +22,16 @@ class InputManager {
   void begin();
 
   bool prepareForDeepSleep();
+#if FREEINK_TOUCH_TMA525C
+  /** Outcome of recalibrateTma525c(). */
+  struct TouchRecalibration {
+    bool ready = false;      ///< the controller restarted and is reporting touches
+    bool baselines = false;  ///< it also acknowledged measuring new no-touch baselines
+  };
+  /** Restarts the TMA525C and has it relearn the untouched panel. Nothing may touch the glass meanwhile. */
+  TouchRecalibration recalibrateTma525c();
+  uint8_t maxTouchContacts() const { return piccoMaxContacts; }
+#endif
   uint8_t getState();
 
 

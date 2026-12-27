@@ -885,6 +885,7 @@ void Library::loop() {
     renderPage();
     return;
   }
+  if (popupBook < 0 && !sidebarOpen && selectOpensMenu()) return;
   if (menuInput()) return;
 
   if (loading) {

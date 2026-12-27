@@ -47,6 +47,10 @@ class UiPage : public Activity, public navigation::Menu {
   virtual void content() = 0;
   /** Handles only shared navigation taps and leaves ordinary page taps buffered for the child view. */
   bool menuInput();
+  /** Moves the button highlight (ButtonFocus.h) and redraws. False when the caller should handle input itself. */
+  bool focusInput();
+  /** On pages without a button-driven list, a select press opens the navigation menu. */
+  bool selectOpensMenu();
   /** Renders the page when its content or menu state changed. */
   void renderPage();
   /** Composes the page into the write framebuffer without starting a refresh. */

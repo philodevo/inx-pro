@@ -310,4 +310,6 @@ class CategorySettingsActivity final : public ActivityWithSubactivity, public na
   bool takeRenderRequest();
   /** True while a selector or child settings page owns the full display. */
   bool isDetailOpen() const { return embedded && (groupOpen || selectorOpen || subActivity != nullptr); }
+  /** True while a separate screen opened from the panel covers it. */
+  bool hasChildScreen() const { return subActivity != nullptr; }
 };

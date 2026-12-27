@@ -8,6 +8,7 @@
 #include <Arduino.h>
 #include <GfxRenderer.h>
 
+#include "system/ButtonFocus.h"
 #include "system/MappedInputManager.h"
 #include "util/LibraryIndexRefresh.h"
 
@@ -78,6 +79,23 @@ bool UiPage::menuInput() {
   if (action == navigation::Menu::Action::None) return false;
   routeMenuAction(action);
   return true;
+}
+
+bool UiPage::focusInput() {
+  if (isOpen() || !ButtonFocus::handleInput(mappedInput, renderer)) return false;
+  updateRequired = true;
+  renderPage();
+  return true;
+}
+
+bool UiPage::selectOpensMenu() {
+#if INX_BUTTON_SELECT
+  if (isOpen() || !mappedInput.wasPressed(MappedInputManager::Button::Confirm)) return false;
+  routeMenuAction(openWithButtons());
+  return true;
+#else
+  return false;
+#endif
 }
 
 void UiPage::renderPage() {
@@ -203,7 +221,9 @@ void UiPage::render(const bool present) {
 
   if (!restored) {
     renderer.clearScreen();
+    ButtonFocus::clear();
     content();
+    ButtonFocus::draw(renderer);
   }
 
   menu();

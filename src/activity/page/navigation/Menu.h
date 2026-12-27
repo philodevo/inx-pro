@@ -65,6 +65,13 @@ class Menu {
   virtual bool showRefresh() const { return true; }
 
   bool isOpen() const { return open; }
+  /** Opens the menu for button use, with the first line highlighted. */
+  Action openWithButtons() const {
+    open = true;
+    selected = 0;
+    selectedVisible = true;
+    return Action::Opened;
+  }
   void close() const {
     open = false;
     selectedVisible = false;

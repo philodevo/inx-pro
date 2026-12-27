@@ -19,6 +19,7 @@
 #include "activity/settings/ReaderPresetsActivity.h"
 #include "activity/settings/SettingsListLayout.h"
 #include "state/SystemSetting.h"
+#include "system/ButtonFocus.h"
 #include "system/FontManager.h"
 #include "system/Fonts.h"
 #include "system/MappedInputManager.h"
@@ -128,7 +129,11 @@ std::vector<SettingInfo> buildSystemSettings() {
   // and in library paging; menu navigation keeps up = up.
   settings.push_back(SettingInfo::Toggle("Reverse page buttons", &SystemSetting::sideButtonLayout, GroupType::BUTTONS));
   settings.push_back(SettingInfo::Enum("Power Button", &SystemSetting::shortPwrBtn,
+#if INX_BUTTON_SELECT
+                                       {"Sleep", "Select"},
+#else
                                        {"Sleep", "Refresh"},
+#endif
                                        {SystemSetting::SHORT_PWRBTN::SLEEP,
                                         SystemSetting::SHORT_PWRBTN::PAGE_REFRESH},
                                        GroupType::BUTTONS));
@@ -197,6 +202,12 @@ void Settings::loop() {
       routedPresetCloseGesture = true;
     }
   }
+
+  // A child screen that covers the panel handles the buttons itself.
+  const bool childScreenOpen = (categoryPanel && categoryPanel->hasChildScreen()) ||
+                               (readerPanel && readerPanel->hasChildScreen()) ||
+                               (presetsPanel && presetsPanel->hasChildScreen());
+  if (!childScreenOpen && focusInput()) return;
 
   if (!routedPresetCloseGesture && !panelDetailOpen() && UiPage::menuInput()) return;
 
@@ -382,6 +393,11 @@ void Settings::content() {
     presetsPanel->renderEmbedded();
   }
   panelTabs();
+  // The tabs come after the list, so Up from the first line reaches them.
+  for (int index = 0; index < panelTabCount; ++index) {
+    const int x = panelTabX(renderer, index);
+    ButtonFocus::add(x, panelTabY, panelTabX(renderer, index + 1) - x, panelTabHeight - 1);
+  }
 }
 
 void Settings::menu() {

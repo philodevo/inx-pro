@@ -24,6 +24,10 @@ class Home final : public UiPage {
   void menu() override;
   void title() const override;
   void content() override;
+#if INX_BUTTON_SELECT
+  /** Already home: holding Up must not reload the page. */
+  bool back() override { return true; }
+#endif
 
  private:
   bool handlePopup();

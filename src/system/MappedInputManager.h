@@ -39,6 +39,9 @@ class MappedInputManager {
   void setInvertDirectionalAxes180(bool invert) { invertDirectionalAxes180_ = invert; }
   bool invertDirectionalAxes180() const { return invertDirectionalAxes180_; }
 
+  /** True when a short power press selects instead of refreshing the page (Picco, "Power Button: Select"). */
+  bool powerSelects() const;
+
   bool wasPressed(Button button) const;
   bool wasReleased(Button button) const;
   bool isPressed(Button button) const;
@@ -134,6 +137,8 @@ class MappedInputManager {
   bool invertDirectionalAxes180_ = false;
 
   bool mapButton(Button button, bool (HalGPIO::*fn)(uint8_t) const) const;
+  /** A short power press was just released and counts as a Confirm press and release. */
+  bool powerSelectClick() const;
   HalGPIO::TouchSwipe swipeForDefaultOrientation() const;
   HalGPIO::TouchSwipe swipeForRenderer(const GfxRenderer& renderer) const;
   bool readTouchTapNative(float& nx, float& ny) const;

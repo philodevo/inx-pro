@@ -37,6 +37,7 @@ class ReaderPresetsActivity final : public ActivityWithSubactivity, public navig
   /** Returns and clears the panel's pending parent-frame request. */
   bool takeRenderRequest();
   /** True while an embedded popup is open over the panel. */
+  bool hasChildScreen() const { return subActivity != nullptr; }
   bool isPopupOpen() const { return embedded_ && (overlayOpen_ || actionSelectorOpen_); }
   /** True while a selector or child settings page owns the full display. */
   bool isDetailOpen() const {

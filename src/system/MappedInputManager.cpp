@@ -13,6 +13,7 @@
 
 #include <GfxRenderer.h>
 
+#include "state/ReaderSetting.h"
 #include "state/SystemSetting.h"
 #include "system/LanguageManager.h"
 #include "system/TouchOrientation.h"
@@ -116,7 +117,22 @@ bool MappedInputManager::mapButton(const Button button, bool (HalGPIO::*fn)(uint
   return false;
 }
 
+bool MappedInputManager::powerSelects() const {
+#if INX_BUTTON_SELECT
+  return SETTINGS.shortPwrBtn == SystemSetting::SHORT_PWRBTN::PAGE_REFRESH;
+#else
+  return false;
+#endif
+}
+
+bool MappedInputManager::powerSelectClick() const {
+  // A longer hold puts the device to sleep instead (see loop() in main.cpp).
+  return powerSelects() && gpio.wasReleased(HalGPIO::BTN_POWER) &&
+         gpio.getHeldTime() <= SETTINGS.getPowerButtonDuration();
+}
+
 bool MappedInputManager::wasPressed(const Button button) const {
+  if (button == Button::Confirm && powerSelectClick()) return true;
   if (injectedPressedButton_ == static_cast<int8_t>(button)) {
     injectedPressedButton_ = -1;
     return true;
@@ -135,6 +151,13 @@ bool MappedInputManager::wasPressed(const Button button) const {
 }
 
 bool MappedInputManager::wasReleased(const Button button) const {
+  if (button == Button::Confirm && powerSelectClick()) return true;
+  // Page Refresh is the reader's default power action. Select replaces it; other actions
+  // the user assigned to the power button keep working on the page.
+  if (button == Button::Power && powerSelects() &&
+      READER_SETTINGS.btnPowerShortAction == SystemSetting::BTN_ACTION_PAGE_REFRESH) {
+    return false;
+  }
   if (injectedReleasedButton_ == static_cast<int8_t>(button)) {
     injectedReleasedButton_ = -1;
     return true;

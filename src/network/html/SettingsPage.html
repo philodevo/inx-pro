@@ -214,6 +214,7 @@
       select.onchange = () => { pendingChanges[id] = Number(select.value); markChanged(select); };
     }
     function populateSettings() {
+      if (settingsData.powerButtonSelects) enumOptions.shortPwrBtn.labels = ['Sleep', 'Select'];
       Object.entries(enumOptions).forEach(([id, config]) => populateSelect(id, config.labels, config.values));
       if (Array.isArray(settingsData.systemFontFamilyOptions)) {
         populateSelect('systemFontFamily', settingsData.systemFontFamilyOptions.map(option => option.label),

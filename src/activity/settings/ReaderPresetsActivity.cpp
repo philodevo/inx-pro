@@ -26,6 +26,7 @@
 #include "state/ReaderPreset.h"
 #include "state/ReaderSetting.h"
 #include "state/SystemSetting.h"
+#include "system/ButtonFocus.h"
 #include "system/Fonts.h"
 #include "system/LanguageManager.h"
 #include "system/ScreenComponents.h"
@@ -271,9 +272,12 @@ void ReaderPresetsActivity::render() {
   }
 
   const int rows = rowCount();
+  ButtonFocus::begin(presetsOnly_ ? ButtonFocus::SettingsPresets : ButtonFocus::SettingsReader);
+  if (presetsOnly_) ButtonFocus::add(0, listTop, screenW, kAddPresetRowHeight);
   for (int i = 0; i < itemsPerPage_ && (i + scrollOffset_) < rows; i++) {
     const int rowIndex = i + scrollOffset_;
     const int itemY = (presetsOnly_ ? presetListTop : listTop) + i * listItemHeight_;
+    ButtonFocus::add(0, itemY, screenW, listItemHeight_ - 1);
 
 
     constexpr bool isSelected = false;
@@ -440,6 +444,10 @@ void ReaderPresetsActivity::renderOverlay() {
   PopUp::background(renderer, box);
   PopUp::title(renderer, box, READER_PRESETS.nameOf(overlayPresetIndex_));
   PopUp::list(renderer, box, options, overlaySel_, 0);
+  ButtonFocus::begin(ButtonFocus::PresetActions);
+  for (int i = 0; i < optionCount && i < box.rows; ++i) {
+    ButtonFocus::add(box.x + 1, box.y + box.header + i * box.row, box.width - 2, box.row);
+  }
   PopUp::border(renderer, box);
 
 }
@@ -609,6 +617,7 @@ void ReaderPresetsActivity::renderActionSelectorOverlay() {
   const int contentTop = SettingsListLayout::kHeaderContentTop + UiPage::LIST_ITEM_HEIGHT + 10 +
                           listTopExtra(presetsOnly_);
   if (optionCount <= 0) return;
+  ButtonFocus::clear();  // the selector moves its own highlight
   const PopUpBounds box = PopUp::bounds(renderer, optionCount, contentTop);
   PopUp::background(renderer, box);
   PopUp::title(renderer, box, selectorTitle_);

@@ -2184,6 +2184,9 @@ void LocalServer::handleSettingsGet() const {
   doc["readerImageGrayscale"] = READER_SETTINGS.readerImageGrayscale;
 
   doc["shortPwrBtn"] = SETTINGS.shortPwrBtn;
+#if INX_BUTTON_SELECT
+  doc["powerButtonSelects"] = true;  // the page then labels the Refresh choice "Select"
+#endif
 
   doc["sleepTimeout"] = SETTINGS.sleepTimeout;
   doc["bootSetting"] = SETTINGS.bootSetting;

@@ -575,7 +575,28 @@ void syncStickyPowerButtonMode() {
 #endif
 }
 
+#if INX_BUTTON_SELECT
+/**
+ * Holding Up goes back, everywhere except in a book, where holding a page button skips
+ * chapters. Returns true when a Back edge was injected for this loop.
+ */
+bool injectHeldUpBack() {
+  constexpr unsigned long kHoldBackMs = 700;
+  static bool fired = false;
+  if (!gpio.isPressed(HalGPIO::BTN_UP)) {
+    fired = false;
+    return false;
+  }
+  if (fired || gpio.getHeldTime() < kHoldBackMs) return false;
+  fired = true;
+  if (isBookReaderActivity(currentActivity)) return false;
+  input.injectButtonEdge(MappedInputManager::Button::Back);
+  return true;
+}
+#endif
+
 bool handleGlobalPowerRefresh() {
+  if (input.powerSelects()) return false;
   if (!currentActivity || !currentActivity->allowGlobalPowerRefresh()) {
     return false;
   }
@@ -741,9 +762,16 @@ void loop() {
     if (ScreenComponents::pageHeaderBackButtonVisible()) {
       input.consumeHeaderBackTap(renderer);
     }
+#if INX_BUTTON_SELECT
+    const bool heldUpBack = injectHeldUpBack();
+#endif
     activityLoopRunning = true;
     currentActivity->loop();
     activityLoopRunning = false;
+#if INX_BUTTON_SELECT
+    // Don't let an edge this screen ignored act on a later one.
+    if (heldUpBack) input.discardPendingButtonEdges();
+#endif
 #if FREEINK_CAP_BLE_HID_HOST
     startBluetoothAfterFirstFrame(activityBeforeLoop);
 #endif

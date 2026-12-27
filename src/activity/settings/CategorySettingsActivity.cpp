@@ -4,6 +4,7 @@
  */
 
 #include "CategorySettingsActivity.h"
+#include "system/ButtonFocus.h"
 #include "system/UiLayout.h"
 #include "activity/page/Page.h"
 
@@ -357,10 +358,12 @@ void CategorySettingsActivity::renderGroupPage() {
                        EpdFontFamily::BOLD);
   renderer.bitmap.icon(Close, pageWidth - 60, headerTop, headerSize, headerSize);
 
+  ButtonFocus::begin(ButtonFocus::SettingsGroup + static_cast<int>(detailGroup));
   for (int i = 0; i < visible && detailScroll + i < static_cast<int>(rows.size()); ++i) {
     const int index = rows[static_cast<size_t>(detailScroll + i)];
     const MenuEntry& entry = menuItems[static_cast<size_t>(index)];
     const int itemY = listTop + i * rowStep;
+    ButtonFocus::add(0, itemY, pageWidth, rowHeight - 1);
     const int textX = 20;
     const char* translatedName = LanguageManager::translateText(entry.name ? entry.name : "");
     const char* rawDescription = actionList ? actionDescription(entry.name) : "";
@@ -1181,6 +1184,7 @@ void CategorySettingsActivity::renderSelectorOverlay() {
   if (!selectorOpen || selectorOptions.empty()) {
     return;
   }
+  ButtonFocus::clear();  // the selector moves its own highlight
 
   if (embedded && !groupOpen) {
     const int pageWidth = renderer.getScreenWidth();
@@ -1287,6 +1291,7 @@ void CategorySettingsActivity::render() {
   constexpr int itemHeight = SettingsListLayout::kRowHeight;
 
   int visibleCount = 0;
+  ButtonFocus::begin(ButtonFocus::SettingsSystem);
   for (int i = 0; i < itemsPerPage && (i + scrollOffset) < (int)menuItems.size(); i++) {
     int index = i + scrollOffset;
     const auto& entry = menuItems[index];
@@ -1296,6 +1301,7 @@ void CategorySettingsActivity::render() {
     }
 
     int itemY = startY + (visibleCount * itemHeight);
+    ButtonFocus::add(0, itemY, pageWidth, itemHeight - 1);
     const bool hasNextItem = index + 1 < static_cast<int>(menuItems.size());
 
     if (entry.type == SettingType::SEPARATOR) {

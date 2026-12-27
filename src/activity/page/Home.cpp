@@ -137,6 +137,10 @@ ButtonBounds Home::libraryButton() const {
 
 void Home::loop() {
   if ((popupBook >= 0 || favoritePopupOpen || statisticsPopupOpen || heatmapPopupOpen) && handlePopup()) return;
+  if (selectOpensMenu()) {
+    renderPage();
+    return;
+  }
   if (menuInput()) return;
   if (isOpen()) {
     renderPage();

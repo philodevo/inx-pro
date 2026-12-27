@@ -29,6 +29,7 @@
 #include "images/DeviceManagementCustomIcons.h"
 #include "images/DeviceManagementWifi.h"
 #include "state/SystemSetting.h"
+#include "system/ButtonFocus.h"
 #include "system/Fonts.h"
 #include "system/LanguageManager.h"
 #include "system/MappedInputManager.h"
@@ -215,6 +216,8 @@ void SyncActivity::loop() {
     return;
   }
 
+  if (focusInput()) return;
+
   const int itemCount = showFileTransfer_ ? fileTransferItemCount : menuItemCount;
   if (mappedInput.hasTouch()) {
     float tapNx = 0.0f;
@@ -277,9 +280,11 @@ void SyncActivity::content() {
 
   const int tagFont = systemFontIdForPointSize(8);
   const int tagLineHeight = renderer.text.getLineHeight(tagFont);
+  ButtonFocus::begin(showFileTransfer_ ? ButtonFocus::FileTransfer : ButtonFocus::Device);
   for (int index = 0; index < itemCount; ++index) {
     const int itemY = listStartY + index * currentRowHeight;
     if (itemY >= contentBottom || itemY + currentRowHeight <= listStartY) continue;
+    ButtonFocus::add(0, itemY, screenWidth, currentRowHeight);
 
     const int maxTextWidth = std::max(8, screenWidth - kTextX - kSideMargin);
 

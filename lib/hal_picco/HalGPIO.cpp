@@ -90,6 +90,10 @@ bool ensureFrontlightStandby() {
   return false;
 }
 
+/** A power press seen while handleSliderLockWake() prepares the next sleep. */
+volatile bool powerPressedDuringRewake = false;
+void ARDUINO_ISR_ATTR onRewakePowerPress() { powerPressedDuringRewake = true; }
+
 /**
  * Reads the slide switch until it has held one level for 30 ms (500 ms cap), so a
  * bouncing contact cannot arm the wrong wake source. Locked is the switch's "on"
@@ -159,9 +163,28 @@ void HalGPIO::handleSliderLockWake() {
   if (!sliderWake) return;
   sliderRewakeCount++;
 
-  // GPIO holds from the previous sleep (rails, SD bus, panel RESET) are still latched,
-  // so nothing needs powering down again before re-entering sleep.
-  deepSleepWithSliderLock(readSliderLockedDebounced(togglePin));
+  // Prepare this sleep like any other. The state left by the previous one does not survive
+  // the wake: going straight back to sleep drained 1-2 % per hour until the next full boot.
+  // That takes about a second, so catch a power press made right after sliding to unlocked.
+  const int8_t powerPin = BoardConfig::ACTIVE.input.power;
+  if (powerPin >= 0) {
+    pinMode(powerPin, INPUT_PULLUP);
+    powerPressedDuringRewake = digitalRead(powerPin) == LOW;
+    attachInterrupt(powerPin, onRewakePowerPress, FALLING);
+  }
+  BoardConfig::holdPowerRails();
+  rtc_gpio_deinit(GPIO_NUM_12);
+  const auto& touch = BoardConfig::ACTIVE.touch;
+  Wire.begin(touch.sda, touch.scl, 400000);
+  Wire.setTimeOut(10);
+  gpio.sleepI2cPeripherals();
+  lastSleepPrep |= SLEEP_PREP_AFTER_REWAKE;
+  prepareDeepSleepRails();
+
+  const bool locked = readSliderLockedDebounced(togglePin);
+  if (powerPin >= 0) detachInterrupt(powerPin);
+  if (!locked && powerPressedDuringRewake) return;  // boot normally, as that press asks
+  deepSleepWithSliderLock(locked);
 }
 
 uint8_t HalGPIO::takeLastSleepPrep() {

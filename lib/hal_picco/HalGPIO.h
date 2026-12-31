@@ -83,8 +83,8 @@ class HalGPIO {
 
   /**
    * Must run first in setup(), before any display, SD or frontlight work. If the chip
-   * woke only because the slider moved during a Lock-mode sleep, re-arms the matching
-   * wake source and goes straight back to deep sleep without touching the screen.
+   * woke only because the slider moved during a Lock-mode sleep, puts the peripherals back
+   * to sleep, re-arms the matching wake source and sleeps again without touching the screen.
    * Returns normally for every other boot.
    */
   static void handleSliderLockWake();
@@ -95,6 +95,7 @@ class HalGPIO {
   static constexpr uint8_t SLEEP_PREP_LIGHT_OK = 0x02;
   static constexpr uint8_t SLEEP_PREP_TOUCH_OK = 0x04;
   static constexpr uint8_t SLEEP_PREP_IMU_OK = 0x08;
+  static constexpr uint8_t SLEEP_PREP_AFTER_REWAKE = 0x10;  ///< repeated after a slider-only wake
   /** Outcome of the previous boot's sleepI2cPeripherals() (0 if it did not run); resets it. */
   static uint8_t takeLastSleepPrep();
   int getBatteryPercentage() const;

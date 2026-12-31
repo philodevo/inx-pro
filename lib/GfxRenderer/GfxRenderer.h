@@ -58,6 +58,7 @@ class GfxRenderer {
   RenderMode renderMode;
   Orientation orientation;
   bool darkMode = false;
+  std::function<void()> frameStamp;
   bool imageRendering = false;
   bool deferImageDecode = false;
   uint16_t panelWidth = HalDisplay::DISPLAY_WIDTH;
@@ -121,6 +122,12 @@ class GfxRenderer {
   /** Native (unrotated) panel dimensions, as reported by the display at begin(). */
   uint16_t getPanelWidth() const { return panelWidth; }
   uint16_t getPanelHeight() const { return panelHeight; }
+  /**
+   * Draws @p stamp into every frame and grayscale plane just before it goes to the panel,
+   * so it becomes part of the image without a second refresh. Pass nullptr to remove it.
+   * It runs after the image cache has copied the frame, so it never ends up in the cache.
+   */
+  void setFrameStamp(std::function<void()> stamp) { frameStamp = std::move(stamp); }
   void displayBuffer(const HalDisplay::RefreshMode refreshMode = HalDisplay::FAST_REFRESH) const;
   /** Refreshes only a logical-coordinate rectangle, expanded to panel byte boundaries. */
   void displayWindow(const DisplayRegion& region,

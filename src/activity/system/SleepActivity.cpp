@@ -420,6 +420,12 @@ void SleepActivity::onEnter() {
     renderer.displayBuffer();
   }
 
+#if FREEINK_DEVICE_PICCO
+  if (SETTINGS.piccoToggleMode == SystemSetting::PICCO_TOGGLE_LOCK && gpio.isSliderLocked()) {
+    renderer.setFrameStamp([this] { drawSliderLockHint(); });
+  }
+#endif
+
   switch (SETTINGS.sleepScreen) {
     case SystemSetting::SLEEP_SCREEN_MODE::TRANSPARENT:
       renderTransparentSleepScreen();
@@ -440,27 +446,23 @@ void SleepActivity::onEnter() {
       renderDefaultSleepScreen();
       break;
   }
-
-#if FREEINK_DEVICE_PICCO
-  if (SETTINGS.piccoToggleMode == SystemSetting::PICCO_TOGGLE_LOCK && gpio.isSliderLocked()) {
-    renderSliderLockHint();
-  }
-#endif
+  renderer.setFrameStamp(nullptr);
 }
 
 /**
- * @brief Draws a "locked" pill near the bottom edge and refreshes only that window.
+ * @brief Draws a "locked" pill near the bottom edge of the frame about to be shown.
  *
- * Drawn after the chosen sleep screen so it works with every sleep mode, including
- * the grayscale image paths, which leave the BW framebuffer in place when done.
+ * Runs as the renderer's frame stamp, for the sleep screen's BW frame and each of its
+ * grayscale planes. A separate refresh afterwards does not work: the Picco's driver has no
+ * window refresh, so it redrew the whole panel from a buffer still holding the last page.
  */
-void SleepActivity::renderSliderLockHint() const {
+void SleepActivity::drawSliderLockHint() const {
   static constexpr const char* kHint = "Locked \xC2\xB7 slide up to unlock";
   static constexpr int kPadX = 18;
   static constexpr int kPadY = 10;
   static constexpr int kBottomMargin = 28;
 
-  renderer.setRenderMode(GfxRenderer::BW);
+  const GfxRenderer::RenderMode mode = renderer.getRenderMode();
   const int font = systemFontId();
   const int textWidth = renderer.text.getWidth(font, kHint, EpdFontFamily::BOLD);
   const int lineHeight = renderer.text.getLineHeight(font);
@@ -469,11 +471,19 @@ void SleepActivity::renderSliderLockHint() const {
   const int x = (renderer.getScreenWidth() - width) / 2;
   const int y = renderer.getScreenHeight() - height - kBottomMargin;
 
+  if (mode == GfxRenderer::GRAYSCALE_LSB || mode == GfxRenderer::GRAYSCALE_MSB) {
+    // These planes add gray on top of the BW frame, which already has the pill: add none here.
+    renderer.clearRect({x, y, width, height}, 0x00);
+    return;
+  }
+
+  // The quality planes hold absolute levels, where black and white look the same as in BW.
+  renderer.setRenderMode(GfxRenderer::BW);
   renderer.rectangle.fill(x, y, width, height, false, true);
   renderer.rectangle.render(x, y, width, height, true, true);
   renderer.rectangle.render(x + 1, y + 1, width - 2, height - 2, true, true);
   renderer.text.render(font, x + kPadX, y + kPadY, kHint, true, EpdFontFamily::BOLD);
-  renderer.displayWindow({x, y, width, height}, HalDisplay::FAST_REFRESH);
+  renderer.setRenderMode(mode);
 }
 
 /**

@@ -402,6 +402,7 @@ void GfxRenderer::invertRect(const DisplayRegion& region) const {
 }
 
 void GfxRenderer::displayBuffer(const HalDisplay::RefreshMode refreshMode) const {
+  if (frameStamp) frameStamp();
   display.displayBuffer(refreshMode);
 }
 
@@ -482,9 +483,15 @@ uint8_t* GfxRenderer::getFrameBuffer() const { return display.getFrameBuffer(); 
 
 size_t GfxRenderer::getBufferSize() const { return frameBufferSize; }
 
-void GfxRenderer::copyGrayscaleLsbBuffers() const { display.copyGrayscaleLsbBuffers(display.getFrameBuffer()); }
+void GfxRenderer::copyGrayscaleLsbBuffers() const {
+  if (frameStamp) frameStamp();
+  display.copyGrayscaleLsbBuffers(display.getFrameBuffer());
+}
 
-void GfxRenderer::copyGrayscaleMsbBuffers() const { display.copyGrayscaleMsbBuffers(display.getFrameBuffer()); }
+void GfxRenderer::copyGrayscaleMsbBuffers() const {
+  if (frameStamp) frameStamp();
+  display.copyGrayscaleMsbBuffers(display.getFrameBuffer());
+}
 
 void GfxRenderer::displayGrayBuffer(const bool quality, const bool trackForRevert) const {
 #ifdef SIMULATOR
@@ -525,6 +532,7 @@ void GfxRenderer::displayGrayBufferWindow(const DisplayRegion& region, const boo
 bool GfxRenderer::supportsWindowedQuality() const { return display.supportsWindowedQuality(); }
 
 void GfxRenderer::displayGrayscaleBase(const HalDisplay::RefreshMode fallback, const bool turnOffScreen) const {
+  if (frameStamp) frameStamp();
   display.displayGrayscaleBase(fallback, turnOffScreen);
 }
 
